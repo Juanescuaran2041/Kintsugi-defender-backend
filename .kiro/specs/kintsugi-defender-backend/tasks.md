@@ -73,7 +73,7 @@ Las tareas se reparten por **grupos con carriles paralelos**, no por días. G0 d
 
 ## G1 — Casos de uso (cada uno con sus tests unitarios con fakes)
 
-- [ ] 1.1 `ejecutar_ataque`: agente generativo (D20), validación y bitácora, fallback, kill switch y allowlist antes de cada paso, límite de pasos, fase `initial`/`reattack` con `CUBRE` (D19). Tests: técnica fuera de catálogo, repetida, JSON roto y Bedrock caído — _R2.1–2.3, R2.6, R8.1, R12.1_
+- [x] 1.1 `ejecutar_ataque`: agente generativo (D20), validación y bitácora, fallback, kill switch y allowlist antes de cada paso, límite de pasos, fase `initial`/`reattack` con `CUBRE` (D19). Tests: técnica fuera de catálogo, repetida, JSON roto y Bedrock caído — _R2.1–2.3, R2.6, R8.1, R12.1_
 - [ ] 1.2 `investigar_incidente`: timeline, radio de explosión, IOCs, 2–3 hipótesis, **veredicto** (D21), timeout de polling — _R3, R4, R11_
 - [ ] 1.3 `generar_recomendacion`: 1–5, ordenadas por riesgo, ligadas a eventIDs, con `accion` del catálogo (D7). Validar la salida del LLM — _R6_
 - [ ] 1.4 `aprobar_recomendacion`: aprobar/rechazar, custodia, avisar cuando estén todas decididas (D8) — _R7.1–7.4_
