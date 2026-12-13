@@ -5,7 +5,7 @@
 | Layer | Technology |
 |-------|-----------|
 | Runtime | Python 3.12 |
-| AI Agents | Strands Agents SDK |
+| AI Agents | Fixed-order attacker; defender uses Bedrock `converse` |
 | LLM | Amazon Bedrock — Claude 3.5 Sonnet v2 (`anthropic.claude-3-5-sonnet-20241022-v2:0`), model ID configurable via `BEDROCK_MODEL_ID` env var |
 | Orchestration | AWS Step Functions Standard Workflow (required for `waitForTaskToken` human approval) |
 | API | Amazon API Gateway HTTP API + AWS Lambda |
@@ -59,7 +59,7 @@ All tuneable parameters are set via environment variables. Never hardcode limits
 | `LAB_ACCOUNT_ID` | Expected lab account ID for allowlist validation | required |
 | `ATTACKER_MAX_STEPS` | Max steps per attacker execution | `10` |
 | `DEFENDER_MAX_STEPS` | Max steps per defender execution | `20` |
-| `MAX_TOKENS_PER_EXECUTION` | Max Bedrock tokens per agent execution | `50000` |
+| `MAX_TOKENS_PER_INVOKE` | Max Bedrock tokens per invocation | `4096` |
 | `CLOUDTRAIL_POLL_TIMEOUT_SECONDS` | CloudTrail polling timeout in live mode | `300` |
 | `REPLAY_DATASET_S3_PATH` | S3 URI of the replay log dataset | required in replay mode |
 | `BUDGET_ALERT_THRESHOLD_USD` | Monthly spend alert threshold | `10` |
