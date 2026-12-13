@@ -1,0 +1,191 @@
+[
+  {
+    "eventid": "evt-1",
+    "eventtime": "2026-01-15T10:31:05Z",
+    "eventname": "GetCallerIdentity",
+    "sourceipaddress": "203.0.113.42",
+    "useragent": "aws-sdk-python/1.34.0",
+    "useridentity": {
+      "type": "IAMUser",
+      "principalid": "AKIAEXAMPLE",
+      "arn": "arn:aws:sts::123456789012:user/kintsugi-decoy",
+      "accountid": "123456789012",
+      "accesskeyid": "AKIAEXAMPLE",
+      "sessioncontext": {
+        "attributes": {
+          "mfaauthenticated": "false",
+          "creationdate": "2026-01-15T10:30:00Z"
+        }
+      }
+    },
+    "eventsource": "sts.amazonaws.com",
+    "awsregion": "us-east-1",
+    "requestid": "req-001",
+    "errorcode": null,
+    "errormessage": null,
+    "resources": [
+      {
+        "ARN": "arn:aws:sts::*:get-caller-identity",
+        "accountid": "123456789012"
+      }
+    ],
+    "eventtype": "AwsApiCall",
+    "recipientaccountid": "123456789012",
+    "requestparameters": {},
+    "responseelements": null
+  },
+  {
+    "eventid": "evt-2",
+    "eventtime": "2026-01-15T10:31:10Z",
+    "eventname": "ListUsers",
+    "sourceipaddress": "203.0.113.42",
+    "useragent": "aws-sdk-python/1.34.0",
+    "useridentity": {
+      "type": "IAMUser",
+      "principalid": "AKIAEXAMPLE",
+      "arn": "arn:aws:iam::123456789012:user/kintsugi-decoy",
+      "accountid": "123456789012",
+      "accesskeyid": "AKIAEXAMPLE",
+      "sessioncontext": {
+        "attributes": {
+          "mfaauthenticated": "false",
+          "creationdate": "2026-01-15T10:30:00Z"
+        }
+      }
+    },
+    "eventsource": "iam.amazonaws.com",
+    "awsregion": "us-east-1",
+    "requestid": "req-002",
+    "errorcode": null,
+    "errormessage": null,
+    "resources": [
+      {
+        "ARN": "arn:aws:iam::123456789012:user/user1",
+        "accountid": "123456789012"
+      },
+      {
+        "ARN": "arn:aws:iam::123456789012:user/user2",
+        "accountid": "123456789012"
+      }
+    ],
+    "eventtype": "AwsApiCall",
+    "recipientaccountid": "123456789012",
+    "requestparameters": {},
+    "responseelements": null
+  },
+  {
+    "eventid": "evt-3",
+    "eventtime": "2026-01-15T10:31:15Z",
+    "eventname": "ListBuckets",
+    "sourceipaddress": "203.0.113.42",
+    "useragent": "aws-sdk-python/1.34.0",
+    "useridentity": {
+      "type": "IAMUser",
+      "principalid": "AKIAEXAMPLE",
+      "arn": "arn:aws:iam::123456789012:user/kintsugi-decoy",
+      "accountid": "123456789012",
+      "accesskeyid": "AKIAEXAMPLE",
+      "sessioncontext": {
+        "attributes": {
+          "mfaauthenticated": "false",
+          "creationdate": "2026-01-15T10:30:00Z"
+        }
+      }
+    },
+    "eventsource": "s3.amazonaws.com",
+    "awsregion": "us-east-1",
+    "requestid": "req-003",
+    "errorcode": null,
+    "errormessage": null,
+    "resources": [
+      {
+        "ARN": "arn:aws:s3:::kintsugi-decoy",
+        "accountid": "123456789012"
+      },
+      {
+        "ARN": "arn:aws:s3:::otro-bucket",
+        "accountid": "123456789012"
+      }
+    ],
+    "eventtype": "AwsApiCall",
+    "recipientaccountid": "123456789012",
+    "requestparameters": {},
+    "responseelements": null
+  },
+  {
+    "eventid": "evt-4",
+    "eventtime": "2026-01-15T10:31:20Z",
+    "eventname": "GetObject",
+    "sourceipaddress": "203.0.113.42",
+    "useragent": "aws-sdk-python/1.34.0",
+    "useridentity": {
+      "type": "IAMUser",
+      "principalid": "AKIAEXAMPLE",
+      "arn": "arn:aws:iam::123456789012:user/kintsugi-decoy",
+      "accountid": "123456789012",
+      "accesskeyid": "AKIAEXAMPLE",
+      "sessioncontext": {
+        "attributes": {
+          "mfaauthenticated": "false",
+          "creationdate": "2026-01-15T10:30:00Z"
+        }
+      }
+    },
+    "eventsource": "s3.amazonaws.com",
+    "awsregion": "us-east-1",
+    "requestid": "req-004",
+    "errorcode": null,
+    "errormessage": null,
+    "resources": [
+      {
+        "ARN": "arn:aws:s3:::kintsugi-decoy/datos-senuelo.json",
+        "accountid": "123456789012"
+      }
+    ],
+    "eventtype": "AwsApiCall",
+    "recipientaccountid": "123456789012",
+    "requestparameters": {
+      "bucket": "kintsugi-decoy",
+      "key": "datos-senuelo.json"
+    },
+    "responseelements": null
+  },
+  {
+    "eventid": "evt-5",
+    "eventtime": "2026-01-15T10:31:25Z",
+    "eventname": "AttachUserPolicy",
+    "sourceipaddress": "203.0.113.42",
+    "useragent": "aws-sdk-python/1.34.0",
+    "useridentity": {
+      "type": "IAMUser",
+      "principalid": "AKIAEXAMPLE",
+      "arn": "arn:aws:iam::123456789012:user/kintsugi-decoy",
+      "accountid": "123456789012",
+      "accesskeyid": "AKIAEXAMPLE",
+      "sessioncontext": {
+        "attributes": {
+          "mfaauthenticated": "false",
+          "creationdate": "2026-01-15T10:30:00Z"
+        }
+      }
+    },
+    "eventsource": "iam.amazonaws.com",
+    "awsregion": "us-east-1",
+    "requestid": "req-005",
+    "errorcode": "AccessDenied",
+    "errormessage": "User is not authorized to perform: iam:AttachUserPolicy",
+    "resources": [
+      {
+        "ARN": "arn:aws:iam::123456789012:policy/KintsugiDenyListUsers",
+        "accountid": "123456789012"
+      }
+    ],
+    "eventtype": "AwsApiCall",
+    "recipientaccountid": "123456789012",
+    "requestparameters": {
+      "policyarn": "arn:aws:iam::123456789012:policy/KintsugiDenyListUsers",
+      "username": "kintsugi-decoy"
+    },
+    "responseelements": null
+  }
+]
