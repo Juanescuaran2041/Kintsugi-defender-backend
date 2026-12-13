@@ -40,7 +40,7 @@ Las tareas se reparten por **grupos con carriles paralelos**, no por días. G0 d
 | D2 | Nombres: `kill_switch_port.py`, `ssm_kill_switch.py`, `tests/unit/fakes/`. Kill switch en SSM. |
 | D3 | T1526 = `s3:ListBuckets` (no `ec2:DescribeRegions`). |
 | D4 | Step Functions **Standard**. Estados: Attack → Investigate → Recommend → WaitApproval → Apply → Reattack → Score → Seal. El kill switch se comprueba dentro del caso de uso, sin estado propio. |
-| D5 | Sin Strands. El atacante sigue un **orden fijo**; tras cada técnica, Bedrock escribe una explicación corta (`TecnicaAtaque.explicacion`, visible en `tecnicas[].explicacion`). Si Bedrock falla o Guardrails la bloquea, se usa un texto fijo y el paso no falla. Bedrock también genera hipótesis y recomendaciones. |
+| D5 | Sin Strands. El atacante es un **agente generativo**: en cada paso el LLM recibe el catálogo MITRE cerrado y los resultados anteriores, y responde un JSON; el código lo valida y ejecuta. El LLM nunca toca AWS. Ver D20 y D21. |
 | D6 | Todas las técnicas del atacante usan las **credenciales del usuario señuelo**, que tiene el permissions boundary. Si no, las remediaciones no cambian el reataque. |
 | D7 | `aplicar_recomendaciones` solo ejecuta acciones de un **catálogo cerrado** (deny inline sobre el usuario señuelo, alarma, regla de detección). El JSON que escribe el LLM se muestra al operador, nunca se ejecuta tal cual. |
 | D8 | El `Run` guarda `task_token` y `score_breakdown`. Al decidir la última recomendación se llama `SendTaskSuccess`; un rechazo nunca llama `SendTaskFailure` (R7.4). |
@@ -52,6 +52,9 @@ Las tareas se reparten por **grupos con carriles paralelos**, no por días. G0 d
 | D14 | **G0 congela lo que comparten G1–G3:** enum `AccionRemediacion` (catálogo de D7) y `Recomendacion.accion`; séptimo puerto `RemediationPort.apply(accion)`; `TecnicaAtaque.fase`; `Run.task_token` y `score_breakdown`; en `config.py`, los nombres de variables de recursos (tablas, buckets, parámetro SSM, ARN de la máquina de estados, secreto del token) y el esquema PK/SK de design.md. El token de operador se genera en Secrets Manager (3.3) y lo lee `api_handler`. |
 | D15 | `GET /runs/{runId}/status` incluye `tecnicas: [{id, inicial, reataque, explicacion}]` (`explicacion`: la del reataque si existe; si no, la inicial), con valores `success` \| `blocked` \| `detected` \| `error` \| `null` (sin ejecutar). Sin esto el dashboard no puede mostrar qué cambió en el reataque (R8.2). |
 | D19 | **Reataque real:** (a) `WaitState` de 30 s entre Apply y Reattack, porque IAM tarda en propagar (3.3, 4.2); (b) `REVOCAR_CLAVE_FILTRADA` pone la clave `Inactive` con `UpdateAccessKey` y **nunca la borra**, para que `reset()` la restaure; es la única forma de bloquear T1078.004; (c) `detected` no lo devuelve AWS: en la fase `reattack`, 1.1 lee las recomendaciones aplicadas y superpone `CUBRE` al resultado. |
+| D20 | **Decisión y bitácora (trazabilidad).** El LLM responde `{"observacion", "razonamiento", "tecnica"}`: qué vio, por qué decide y qué hará. El código exige: técnica del catálogo y sin ejecutar en esa fase, `T1078.004` primero, allowlist, kill switch y límite de pasos. **Cada propuesta se guarda, también las rechazadas**, como `DecisionAtacante(paso, fase, observacion, razonamiento, tecnica_propuesta, aceptada, motivo_rechazo, origen: llm\|fallback, resultado, timestamp)`, append-only. Con dos respuestas inválidas seguidas o Bedrock caído, el paso sigue el orden del catálogo (`origen=fallback`). Se intentan las cinco técnicas en cada fase, para que el puntaje sea comparable (sustituye el orden fijo de R2.1). La explicación de cada técnica es el `razonamiento` de su decisión. El defensor **nunca lee la bitácora** (R3.1). En `replay` los registros grabados pueden ir en otro orden: se comparan por técnica. |
+| D21 | **Veredicto.** El defensor devuelve `Veredicto(resultado: compromiso_confirmado\|intento_bloqueado\|sin_evidencia, severidad, resumen, tecnicas, evidencia_event_ids)` en JSON. Los eventIDs que no estén en los registros se descartan; si el JSON no sirve, el código calcula un veredicto a partir de los hallazgos. |
+| D22 | `GET /runs/{runId}/status` añade `decisiones: [...]` y `veredicto` (o `null`), sin endpoints nuevos. |
 | D16 | El laboratorio conserva estado: `RemediationPort.reset()` quita en `InitRun` las políticas y alarmas de runs anteriores, junto al reinicio del kill switch. |
 | D17 | Modelo por defecto: un inference profile disponible, `us.anthropic.claude-haiku-4-5-20251001-v1:0` (Claude 3.5 Sonnet v2 ya no aparece). El rol de Lambda necesita `bedrock:InvokeModel` sobre el profile y sobre el `foundation-model` en cada región a la que enruta. |
 | D18 | `AttackToolsPort` expone `validate_target_arn`, `target_arn(tecnica)` y `execute(tecnica)`; las credenciales del señuelo viven en el adaptador y no cruzan el dominio. |
@@ -66,11 +69,12 @@ Las tareas se reparten por **grupos con carriles paralelos**, no por días. G0 d
 - [x] 0.2 Entidades de dominio, `shared/exceptions.py`, `shared/config.py` (D1, D8, D14) — _R2.1, R3.2, R5.1, R6.1_
 - [x] 0.3 Siete puertos `typing.Protocol` (D2, D9, D14) y test que falla si `domain/` o `application/` importan boto3/botocore — _R13.1, R13.2_
 - [x] 0.4 Fakes de los siete puertos — _R13.3, R13.4_
+- [ ] 0.5 **Antes de 1.1, 1.2 y 2.1:** `DecisionAtacante`, `Veredicto`, `Run.veredicto`; `RunRepository.save_decision(run_id, decision)` y `list_decisiones(run_id, fase)`; SK `DECISION#{fase}#{paso:03d}`; ampliar el fake y sus tests — _D20, D21_
 
 ## G1 — Casos de uso (cada uno con sus tests unitarios con fakes)
 
-- [ ] 1.1 `ejecutar_ataque`: orden fijo, kill switch y allowlist antes de cada paso, límite de pasos, fase `initial`/`reattack` — _R2.1–2.3, R2.6, R8.1, R12.1_
-- [ ] 1.2 `investigar_incidente`: timeline, radio de explosión, IOCs, 2–3 hipótesis, timeout de polling — _R3, R4, R11_
+- [ ] 1.1 `ejecutar_ataque`: agente generativo (D20), validación y bitácora, fallback, kill switch y allowlist antes de cada paso, límite de pasos, fase `initial`/`reattack` con `CUBRE` (D19). Tests: técnica fuera de catálogo, repetida, JSON roto y Bedrock caído — _R2.1–2.3, R2.6, R8.1, R12.1_
+- [ ] 1.2 `investigar_incidente`: timeline, radio de explosión, IOCs, 2–3 hipótesis, **veredicto** (D21), timeout de polling — _R3, R4, R11_
 - [ ] 1.3 `generar_recomendacion`: 1–5, ordenadas por riesgo, ligadas a eventIDs, con `accion` del catálogo (D7). Validar la salida del LLM — _R6_
 - [ ] 1.4 `aprobar_recomendacion`: aprobar/rechazar, custodia, avisar cuando estén todas decididas (D8) — _R7.1–7.4_
 - [ ] 1.5 `aplicar_recomendaciones` (**faltaba**): aplica solo las `aprobada`, las marca `aplicada`, registra `APPLIED`; sin aprobación lanza `UnapprovedRecommendationError` — _R7.1_
@@ -131,7 +135,7 @@ Las tareas se reparten por **grupos con carriles paralelos**, no por días. G0 d
     { "id": 0, "tasks": ["0.1"] },
     { "id": 1, "tasks": ["0.2", "3.1", "3.2", "6.1"] },
     { "id": 2, "tasks": ["0.3"] },
-    { "id": 3, "tasks": ["0.4", "2.1", "2.2", "2.3", "2.4", "2.5", "2.6", "2.7"] },
+    { "id": 3, "tasks": ["0.4", "0.5", "2.1", "2.2", "2.3", "2.4", "2.5", "2.6", "2.7"] },
     { "id": 4, "tasks": ["1.1", "1.2", "1.3", "1.4", "1.5", "1.6", "1.7"] },
     { "id": 5, "tasks": ["4.1", "4.2", "5.1"] },
     { "id": 6, "tasks": ["3.3", "4.3", "6.2"] },

@@ -72,7 +72,7 @@ Use `python -m pytest tests/unit/` to run unit tests. Unit tests must complete w
 
 ## Closed Attack Catalog
 
-The attacker is restricted to exactly these five techniques in order:
+The attacker is restricted to exactly these five techniques. An LLM picks the order (T1078.004 first); the code validates and logs every decision. This list is also the fallback order:
 
 1. **T1078.004** — Use of leaked IAM access key from a low-privilege user
 2. **T1087.004** — Account discovery (`sts:GetCallerIdentity`, `iam:ListUsers`)
