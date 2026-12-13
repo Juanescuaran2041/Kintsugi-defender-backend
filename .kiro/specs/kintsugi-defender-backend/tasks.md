@@ -83,11 +83,11 @@ Las tareas se reparten por **grupos con carriles paralelos**, no por días. G0 d
 
 ## G2 — Adaptadores (solo dependen de los puertos)
 
-- [ ] 2.1 `dynamo_run_repository.py`, custodia con `attribute_not_exists(SK)` — _R5.3, R7.2, R9.2_
-- [ ] 2.2 `boto3_attack_tools.py` + aplicación de las acciones del catálogo (D3, D6, D7) — _R2.1, R2.2, R2.4_
-- [ ] 2.3 `simulated_lab.py` (`SIMULATED_LAB=1`, D11): una técnica devuelve `AccessDenied` **solo** si se aplicó la acción que la cubre — _R11.2_
-- [ ] 2.4 `ssm_kill_switch.py` — _R2.3_
-- [ ] 2.5 `athena_log_query.py` (live y replay) — _R3.1, R11_
+- [x] 2.1 `dynamo_run_repository.py`, custodia con `attribute_not_exists(SK)` — _R5.3, R7.2, R9.2_
+- [x] 2.2 `boto3_attack_tools.py` + aplicación de las acciones del catálogo (D3, D6, D7) — _R2.1, R2.2, R2.4_
+- [x] 2.3 `simulated_lab.py` (`SIMULATED_LAB=1`, D11): una técnica devuelve `AccessDenied` **solo** si se aplicó la acción que la cubre — _R11.2_
+- [x] 2.4 `ssm_kill_switch.py` — _R2.3_
+- [x] 2.5 `athena_log_query.py` (live y replay) — _R3.1, R11_
 - [ ] 2.6 `bedrock_reasoning.py`: `converse`, límite de tokens, Guardrails. Confirmar antes que el `BEDROCK_MODEL_ID` está habilitado en la cuenta (puede requerir un inference profile) — _R2.5, R2.7, R12.2_
 - [ ] 2.7 `s3_evidence_store.py`: Object Lock governance + SHA-256 — _R5.1_
 
