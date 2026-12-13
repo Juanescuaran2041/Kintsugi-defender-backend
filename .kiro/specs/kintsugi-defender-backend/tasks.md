@@ -113,8 +113,8 @@ Las tareas se reparten por **grupos con carriles paralelos**, no por días. G0 d
 ## G6 — Documentación y limpieza
 
 - [x] 6.1 `docs/api.md` (copiar el contrato de design.md) y `docs/scoring-formula.md` (D13) — _R9.3, R10.1_
-- [ ] 6.2 `scripts/teardown.sh` y `teardown.ps1`: vaciar con `BypassGovernanceRetention`, borrar access keys, luego `cdk destroy` — _R1.2, R12.4_
-- [ ] 6.3 `README.md`: despliegue, variables, limpieza. El token del jurado va **solo en el formulario de entrega**, nunca en el repo — _R1_
+- [x] 6.2 `scripts/teardown.sh` y `teardown.ps1`: vaciar con `BypassGovernanceRetention`, borrar access keys, luego `cdk destroy` — _R1.2, R12.4_
+- [x] 6.3 `README.md`: despliegue, variables, limpieza. El token del jurado va **solo en el formulario de entrega**, nunca en el repo — _R1_
 - [ ] 6.4 Diagrama de arquitectura y para qué se usa cada servicio AWS (35% de la nota)
 - [ ] 6.5 Video **de máximo 5 min** (apuntar a 4:30; pasarse descalifica): problema e impacto, arquitectura AWS, demo en vivo, qué tiene de nuevo
 - [ ] 6.6 Entregar: repo público, enlace de la demo, video, integrantes que contribuyeron
