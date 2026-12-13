@@ -6,7 +6,7 @@
 
 Kintsugi Defender is the backend of a Purple Team simulation platform. Two AI agents orchestrated by AWS Step Functions operate inside an isolated AWS laboratory account: the Attacker Agent emulates MITRE ATT&CK techniques from a closed catalog against decoy resources, while the Defender Agent investigates exclusively through CloudTrail logs, reconstructs the incident timeline, calculates the blast radius, seals forensic evidence, and generates typed remediation recommendations. The full cycle is: attack → investigate → recommend → human approval → apply → verification re-attack → before/after score.
 
-The architecture follows a lightweight hexagonal pattern (pure domain, use cases, inbound/outbound adapters). The REST API exposes endpoints for a separate dashboard application via API Gateway with Step Functions in asynchronous mode; the dashboard polls for state using the execution ARN. The LLM model is Claude 3.5 Sonnet v2 on Amazon Bedrock, configurable via environment variable. Infrastructure is deployed with a single CDK stack (laboratory + application).
+The architecture follows a lightweight hexagonal pattern (pure domain, use cases, inbound/outbound adapters). The REST API exposes endpoints for a separate dashboard application via API Gateway with Step Functions in asynchronous mode; the dashboard polls for state using the execution ARN. The LLM model runs on Amazon Bedrock and is configurable via `BEDROCK_MODEL_ID` (default: see decision D17 in tasks.md). Infrastructure is deployed with a single CDK stack (laboratory + application).
 
 ---
 
