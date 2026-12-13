@@ -78,7 +78,7 @@ Las tareas se reparten por **grupos con carriles paralelos**, no por días. G0 d
 - [x] 1.3 `generar_recomendacion`: 1–5, ordenadas por riesgo, ligadas a eventIDs, con `accion` del catálogo (D7). Validar la salida del LLM — _R6_
 - [x] 1.4 `aprobar_recomendacion`: aprobar/rechazar, custodia, avisar cuando estén todas decididas (D8) — _R7.1–7.4_
 - [x] 1.5 `aplicar_recomendaciones` (**faltaba**): aplica solo las `aprobada`, las marca `aplicada`, registra `APPLIED`; sin aprobación lanza `UnapprovedRecommendationError` — _R7.1_
-- [ ] 1.6 `calcular_puntaje` + comparación de reataque (D13) — _R8.2, R8.3, R9.1, R9.2_
+- [x] 1.6 `calcular_puntaje` + comparación de reataque (D13) — _R8.2, R8.3, R9.1, R9.2_
 - [ ] 1.7 `verificar_evidencia`: sellar, manifiesto, verificar, custodia — _R5_
 
 ## G2 — Adaptadores (solo dependen de los puertos)
