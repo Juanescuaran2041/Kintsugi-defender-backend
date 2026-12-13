@@ -105,7 +105,7 @@ Las tareas se reparten por **grupos con carriles paralelos**, no por días. G0 d
 
 ## G5 — Replay, despliegue y extremo a extremo
 
-- [ ] 5.1 `tests/fixtures/cloudtrail_replay.json` en formato CloudTrail con las cinco técnicas, cargado en S3 para Athena — _R3.4, R11.2_
+- [x] 5.1 `tests/fixtures/cloudtrail_replay.json` en formato CloudTrail con las cinco técnicas, cargado en S3 para Athena — _R3.4, R11.2_
 - [ ] 5.2 `cdk synth` y `cdk deploy` en la cuenta lab (pedir confirmación: crea recursos con costo) — _R1.1_
 - [ ] 5.3 Run completo en `replay` contra la API desplegada, con el dashboard — _R10.6_
 - [ ] 5.4 *Si sobra tiempo:* run completo en `live` — _R11.1_
