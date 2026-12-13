@@ -101,6 +101,3 @@ El atacante solo actúa sobre recursos de una lista permitida, dentro de una cue
     <td align="center"><a href="https://github.com/JD-ACUR"><img src="https://github.com/JD-ACUR.png" width="96" alt=""><br><b>Juan David Acosta Urbano</b></a></td>
   </tr>
 </table>
-
-<!-- 📷 Foto del equipo: ![Equipo](docs/img/equipo.jpg) -->
-📷 **Foto del equipo:** _pendiente_
