@@ -89,7 +89,7 @@ Las tareas se reparten por **grupos con carriles paralelos**, no por días. G0 d
 - [x] 2.4 `ssm_kill_switch.py` — _R2.3_
 - [x] 2.5 `athena_log_query.py` (live y replay) — _R3.1, R11_
 - [x] 2.6 `bedrock_reasoning.py`: `converse`, límite de tokens, Guardrails — _R2.5, R2.7, R12.2_
-- [ ] 2.7 `s3_evidence_store.py`: Object Lock governance + SHA-256 — _R5.1_
+- [x] 2.7 `s3_evidence_store.py`: Object Lock governance + SHA-256 — _R5.1_
 
 ## G3 — Infraestructura (un solo stack)
 
