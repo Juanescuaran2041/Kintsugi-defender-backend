@@ -1,6 +1,7 @@
 from copy import deepcopy
 from datetime import datetime, timezone
 
+from src.domain.entities.decision import DecisionAtacante
 from src.domain.entities.evidencia import EntradaCustodia
 from src.shared.exceptions import RunNotFoundError
 
@@ -11,6 +12,7 @@ class FakeRunRepository:
     def __init__(self):
         self.runs, self.tecnicas, self.hallazgos = {}, {}, {}
         self.recomendaciones, self.evidencias, self.custody = {}, {}, []
+        self.decisiones = {}
 
     def save_run(self, run):
         self.runs[run.run_id] = deepcopy(run)
@@ -63,3 +65,10 @@ class FakeRunRepository:
 
     def list_custody(self, run_id):
         return [e for e in self.custody if e.run_id == run_id]
+
+    def save_decision(self, run_id, decision):
+        self.decisiones.setdefault(run_id, [])
+        self.decisiones[run_id].append(deepcopy(decision))
+
+    def list_decisiones(self, run_id, fase):
+        return [deepcopy(d) for d in self.decisiones.get(run_id, []) if d.fase == fase]
