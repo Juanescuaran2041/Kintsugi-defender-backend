@@ -6,7 +6,6 @@ de POST /runs hasta el puntaje, sin tocar AWS real.
 
 import json
 from datetime import datetime, timezone
-from unittest.mock import MagicMock
 
 import pytest
 
@@ -79,9 +78,10 @@ class _FakeAttackTools:
 
     def execute(self, tecnica_id: TecnicaID):
         from src.domain.ports.attack_tools_port import ResultadoTecnica
+        from src.domain.entities.tecnica_ataque import TecnicaStatus
 
         return ResultadoTecnica(
-            __import__("src.domain.entities.tecnica_ataque", fromlist=["TecnicaStatus"]).TecnicaStatus.SUCCESS,
+            TecnicaStatus.SUCCESS,
             recursos=[self.target_arn(tecnica_id)],
         )
 
@@ -174,7 +174,10 @@ def test_ciclo_completo_desde_post_runs_hasta_puntaje():
         }
     )
 
-    api = ApiHandler(repo, kill_switch, evidence_store, start_execution, validate_token)
+    api = ApiHandler(
+        repo, kill_switch, evidence_store, start_execution, validate_token,
+        reasoning, log_query, remediation,
+    )
     task = TaskHandler(
         repo, kill_switch, config, reasoning, attack_tools, log_query, remediation, evidence_store
     )
@@ -282,5 +285,4 @@ def test_ciclo_completo_desde_post_runs_hasta_puntaje():
 
 if __name__ == "__main__":
     import sys
-
     sys.exit(pytest.main([__file__, "-v"]))

@@ -7,7 +7,6 @@ from unittest.mock import MagicMock
 import pytest
 
 from src.adapters.inbound.task_handler import TaskHandler
-from src.application.ejecutar_ataque import ResultadoTecnica  # noqa: F401
 from src.domain.entities.decision import DecisionAtacante, DecisionAtacanteOrigen
 from src.domain.entities.run import Run, RunMode, RunStatus
 from src.domain.entities.tecnica_ataque import (
@@ -60,9 +59,9 @@ class _FakeAttackTools:
         return True
 
     def execute(self, tecnica_id: TecnicaID):
-        self.ejecutadas.append(tecnica_id)
         from src.domain.ports.attack_tools_port import ResultadoTecnica
 
+        self.ejecutadas.append(tecnica_id)
         return ResultadoTecnica(TecnicaStatus.SUCCESS, recursos=[self.target_arn(tecnica_id)])
 
 
@@ -354,5 +353,4 @@ def test_investigate_con_llm_falla_no_cadena():
 
 if __name__ == "__main__":
     import sys
-
     sys.exit(pytest.main([__file__, "-v"]))

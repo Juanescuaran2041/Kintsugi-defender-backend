@@ -1,8 +1,19 @@
-"""Lambda handler para Step Functions (G4, tarea 4.2).
+"""Task handler para Step Functions (G4, tarea 4.2).
 
 Despacha por ``action`` el caso de uso correspondiente del workflow
-Purple Team (design.md: InitRun, Attack, Investigate, Recommend,
-WaitApproval, Apply, Reattack, Score, Seal, MarkInterrupted).
+Purple Team (design.md):
+
+- ``init_run``      -> crea el Run, reinicia kill switch y laboratorio (D8, D10, D16)
+- ``check_killswitch`` -> consulta estado del kill switch
+- ``execute_attack``  -> ejecuta una fase de ataque (initial / reattack)
+- ``investigate``     -> investiga el incidente (CloudTrail, hallazgos, veredicto)
+- ``recommend``       -> genera recomendaciones de remediacion
+- ``wait_approval``   -> guarda task_token y deja el run esperando aprobacion (D8)
+- ``apply``           -> aplica las recomendaciones aprobadas
+- ``reattack``        -> ejecuta la fase de reataque
+- ``score``           -> calcula puntaje antes/despues
+- ``seal``            -> sella y verifica la evidencia
+- ``mark_interrupted`` -> marca el run como interrumpido
 
 Todas las dependencias (puertos y casos de uso) se inyectan para testing.
 Nunca expone stack traces al cliente.
@@ -17,21 +28,28 @@ from dataclasses import asdict, is_dataclass
 from datetime import datetime, timezone
 from typing import Any
 
-from src.application.aplicar_recomendaciones import AplicarRecomendaciones
+from src.application.aplicar_recomendaciones import (
+    AplicarRecomendaciones,
+    UnapprovedRecommendationError,
+)
 from src.application.aprobar_recomendacion import AprobarRecomendacion
 from src.application.calcular_puntaje import CalcularPuntaje
 from src.application.ejecutar_ataque import EjecutarAtaque
 from src.application.generar_recomendacion import GenerarRecomendacion
 from src.application.investigar_incidente import InvestigarIncidente
 from src.application.verificar_evidencia import VerificarEvidencia
-from src.domain.entities.run import Run, RunStatus
+from src.domain.entities.run import Run, RunMode, RunStatus
 from src.domain.entities.tecnica_ataque import Fase
 from src.domain.ports.kill_switch_port import KillSwitchPort
+from src.domain.ports.log_query_port import LogQueryPort
+from src.domain.ports.reasoning_engine import ReasoningEngine
+from src.domain.ports.remediation_port import RemediationPort
 from src.domain.ports.run_repository import RunRepository
 from src.shared.config import Config
 from src.shared.exceptions import (
+    InfrastructureError,
     RunNotFoundError,
-    UnapprovedRecommendationError,
+    TokenLimitExceededError,
 )
 
 logger = logging.getLogger(__name__)
@@ -60,10 +78,10 @@ class TaskHandler:
         run_repository: RunRepository,
         kill_switch: KillSwitchPort,
         config: Config,
-        reasoning_engine: Any,
+        reasoning_engine: ReasoningEngine,
         attack_tools: Any,
-        log_query: Any,
-        remediation_port: Any,
+        log_query: LogQueryPort,
+        remediation_port: RemediationPort,
         evidence_store: Any,
     ) -> None:
         self._repo = run_repository
@@ -102,6 +120,8 @@ class TaskHandler:
             return self._error(404, "NOT_FOUND", f"Run '{exc.args[0] if exc.args else exc}' no encontrado.")
         except UnapprovedRecommendationError:
             return self._error(400, "VALIDATION_ERROR", "No hay recomendaciones aprobadas para aplicar en este run.")
+        except TokenLimitExceededError as exc:
+            return self._error(400, "VALIDATION_ERROR", str(exc))
         except Exception as exc:  # noqa: BLE001 - nunca filtrar stack trace
             logger.exception("Error no controlado en task handler (action=%s)", action)
             return self._error(500, "INTERNAL_ERROR", "Error interno del servidor.")
@@ -152,8 +172,6 @@ class TaskHandler:
         run_id = event["run_id"]
         mode_str = event.get("mode", "live")
         ahora = datetime.now(timezone.utc)
-
-        from src.domain.entities.run import RunMode
 
         mode = RunMode.LIVE if mode_str == "live" else RunMode.REPLAY
 

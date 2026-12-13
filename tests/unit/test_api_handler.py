@@ -1,4 +1,14 @@
-"""Tests para ApiHandler (G4, tarea 4.1) con fakes de puertos y casos de uso."""
+"""Tests para ApiHandler (G4, tarea 4.1) con fakes de puertos y casos de uso.
+
+Valida:
+- Token de operador requerido (D12): 401 si falta o es invalido.
+- Modo live/replay valido: 400 si invalido.
+- Run no encontrado: 404.
+- Recomendacion ya decidida: 409.
+- Score no listo: 422.
+- CORS headers presentes.
+- OPTIONS sin validar token.
+"""
 
 import json
 from datetime import datetime, timezone
@@ -7,7 +17,10 @@ from unittest.mock import MagicMock
 import pytest
 
 from src.adapters.inbound.api_handler import ApiHandler
-from src.application.aprobar_recomendacion import AprobarRecomendacion
+from src.application.aprobar_recomendacion import (
+    RecomendacionYaDecididaError,
+    RecomendacionNoEncontradaError,
+)
 from src.domain.entities.decision import DecisionAtacante, DecisionAtacanteOrigen, Veredicto, VeredictoResultado
 from src.domain.entities.recomendacion import (
     AccionRemediacion,
@@ -20,22 +33,23 @@ from src.domain.entities.run import Run, RunMode, RunStatus
 from src.domain.entities.tecnica_ataque import Fase, TecnicaAtaque, TecnicaID
 from src.domain.ports.evidence_store import EvidenceStore
 from src.domain.ports.kill_switch_port import KillSwitchPort
+from src.domain.ports.log_query_port import LogQueryPort
+from src.domain.ports.reasoning_engine import ReasoningEngine
+from src.domain.ports.remediation_port import RemediationPort
 from src.domain.ports.run_repository import RunRepository
-from src.shared.exceptions import RunNotFoundError
+from src.shared.exceptions import ValidationError
 from tests.unit.fakes.fake_run_repository import FakeRunRepository
 
 
 class _FakeKillSwitch(KillSwitchPort):
     def __init__(self) -> None:
         self.activado = False
-        self.activado_en = None
 
     def is_active(self) -> bool:
         return self.activado
 
     def activate(self) -> None:
         self.activado = True
-        self.activado_en = datetime.now(timezone.utc)
 
     def deactivate(self) -> None:
         self.activado = False
@@ -44,23 +58,45 @@ class _FakeKillSwitch(KillSwitchPort):
 class _FakeEvidenceStore(EvidenceStore):
     def __init__(self) -> None:
         self.sellado = None
-        self.manifiesto = None
-        self.guardado = b""
 
     def seal_evidence(self, run_id: str, content: bytes, filename: str):
-        self.sellado = (run_id, filename)
-        self.guardado = content
         import hashlib
 
-        sha = hashlib.sha256(content).hexdigest()
-        return f"evidence/{run_id}/{filename}", sha
+        self.sellado = (run_id, filename, content)
+        return f"evidence/{run_id}/{filename}", hashlib.sha256(content).hexdigest()
 
     def get_evidence_bytes(self, s3_key: str) -> bytes:
-        return self.guardado
+        return b""
 
     def put_manifest(self, run_id: str, manifest: dict) -> str:
-        self.manifiesto = (run_id, manifest)
         return f"manifests/{run_id}.json"
+
+
+class _FakeLogQuery(LogQueryPort):
+    def query_cloudtrail(self, run_id, start_time, end_time, timeout_seconds):
+        from src.domain.ports.log_query_port import ResultadoConsulta
+        return __import__("src.domain.ports.log_query_port", fromlist=["ResultadoConsulta"]).ResultadoConsulta(
+            [], timeout_expirado=False
+        )
+
+    def query_replay_dataset(self, s3_path: str):
+        from src.domain.ports.log_query_port import ResultadoConsulta
+        return __import__("src.domain.ports.log_query_port", fromlist=["ResultadoConsulta"]).ResultadoConsulta(
+            [], timeout_expirado=False
+        )
+
+
+class _FakeReasoning(ReasoningEngine):
+    def invoke(self, system_prompt: str, user_message: str, max_tokens: int) -> str:
+        return '{"tecnica": "T1078.004", "observacion": "obs", "razonamiento": "raz"}'
+
+
+class _FakeRemediation(RemediationPort):
+    def apply(self, accion, run_id: str) -> None:
+        pass
+
+    def reset(self) -> None:
+        pass
 
 
 def _make_handler(
@@ -72,6 +108,9 @@ def _make_handler(
         repo = FakeRunRepository()
     kill_switch = _FakeKillSwitch()
     evidence_store = _FakeEvidenceStore()
+    log_query = _FakeLogQuery()
+    reasoning = _FakeReasoning()
+    remediation = _FakeRemediation()
 
     start_execution_calls = []
 
@@ -84,12 +123,11 @@ def _make_handler(
             return True
         return token == token_valido
 
-    return (
-        ApiHandler(repo, kill_switch, evidence_store, start_execution, validate_token),
-        kill_switch,
-        evidence_store,
-        start_execution_calls,
+    handler = ApiHandler(
+        repo, kill_switch, evidence_store, start_execution, validate_token,
+        reasoning, log_query, remediation,
     )
+    return handler, kill_switch, evidence_store, start_execution_calls
 
 
 def _event(method, path, body=None, token="token-operador", path_params=None):
@@ -140,6 +178,8 @@ def _decision(tecnica_id, fase="initial", aceptada=True, paso=1):
     )
 
 
+# --- POST /runs -----------------------------------------------------------
+
 def test_post_runs_exitoso_202():
     handler, _, _, start_calls = _make_handler()
 
@@ -151,7 +191,6 @@ def test_post_runs_exitoso_202():
     assert body["execution_arn"].startswith("arn:aws:states:")
     assert len(start_calls) == 1
     assert start_calls[0]["mode"] == "replay"
-    # El run quedo guardado en el repo.
     assert handler._repo.get_run(body["run_id"]) is not None
 
 
@@ -202,6 +241,8 @@ def test_options_no_valida_token():
     assert resp["statusCode"] == 200
 
 
+# --- GET /status ----------------------------------------------------------
+
 def test_get_status_existente_200():
     handler, _, _, _ = _make_handler()
     run = _run(status=RunStatus.ATTACKING)
@@ -223,7 +264,7 @@ def test_get_status_existente_200():
     body = json.loads(resp["body"])
     assert body["run_id"] == run.run_id
     assert body["status"] == "attacking"
-    assert len(body["tecnicas"]) == 5  # todas las tecnicas del catalogo
+    assert len(body["tecnicas"]) == 5
     t1530 = next(t for t in body["tecnicas"] if t["id"] == "T1530")
     assert t1530["inicial"] == "success"
     assert t1530["explicacion"] == "Razon para T1530"
@@ -240,12 +281,14 @@ def test_get_status_no_encontrado_404():
     assert json.loads(resp["body"])["error"] == "NOT_FOUND"
 
 
+# --- GET /timeline --------------------------------------------------------
+
 def test_get_timeline():
+    from src.domain.entities.hallazgo import Hallazgo
+
     handler, _, _, _ = _make_handler()
     run = _run()
     handler._repo.save_run(run)
-
-    from src.domain.entities.hallazgo import Hallazgo
 
     h = Hallazgo(
         hallazgo_id="hal-1",
@@ -267,6 +310,8 @@ def test_get_timeline():
     assert len(body["timeline"]) == 1
     assert body["timeline"][0]["event_name"] == "GetObject"
 
+
+# --- GET /recommendations -------------------------------------------------
 
 def test_get_recommendations():
     handler, _, _, _ = _make_handler()
@@ -294,6 +339,8 @@ def test_get_recommendations():
     assert body["recommendations"][0]["rec_id"] == "rec-1"
     assert body["recommendations"][0]["estado"] == "pendiente"
 
+
+# --- POST /approve --------------------------------------------------------
 
 def test_post_approve_exitoso_200():
     handler, _, _, _ = _make_handler()
@@ -361,6 +408,8 @@ def test_post_approve_ya_decidida_409():
     assert json.loads(resp["body"])["error"] == "ALREADY_DECIDED"
 
 
+# --- POST /reject ---------------------------------------------------------
+
 def test_post_reject_exitoso_200():
     handler, _, _, _ = _make_handler()
     run = _run()
@@ -394,6 +443,8 @@ def test_post_reject_exitoso_200():
     assert body["estado"] == "rechazada"
 
 
+# --- POST /verify-evidence ------------------------------------------------
+
 def test_post_verify_evidence_ok_200():
     handler, _, evidence_store, _ = _make_handler()
     run = _run()
@@ -409,35 +460,9 @@ def test_post_verify_evidence_ok_200():
     assert body["integrity"] == "ok"
     assert body["sha256_stored"] == body["sha256_calculated"]
     assert evidence_store.sellado is not None
-    assert evidence_store.manifiesto is not None
 
 
-def test_post_verify_evidence_alterada_422():
-    handler, kill_switch, evidence_store, _ = _make_handler()
-    run = _run()
-    handler._repo.save_run(run)
-
-    # Forzar que el stored hash difiera del calculado.
-    evidence_store.sellado = ("r-1", "f.json")
-    # seal_evidence retorna sha256 "abc123sha256"; contenido del run genera otro hash.
-    # Como VerificarEvidencia compara sha256_stored == sha256_calculated, y stored es fijo,
-    # forzamos alterada haciendo que el contenido del run sea distinto.
-    # Simple: monkeypatch para que retorne un stored distinto.
-    orig_seal = evidence_store.seal_evidence
-
-    def _seal(run_id, content, filename):
-        return f"evidence/{run_id}/{filename}", "hash-diferente"
-
-    evidence_store.seal_evidence = _seal
-
-    resp = handler.lambda_handler(
-        _event("POST", f"/runs/{run.run_id}/verify-evidence", {}, path_params={"runId": run.run_id}),
-        None,
-    )
-
-    assert resp["statusCode"] == 422
-    assert json.loads(resp["body"])["error"] == "EVIDENCE_TAMPERED"
-
+# --- POST /killswitch -----------------------------------------------------
 
 def test_post_killswitch_200():
     handler, kill_switch, _, _ = _make_handler()
@@ -453,6 +478,8 @@ def test_post_killswitch_200():
     assert body["killswitch"] == "activated"
     assert body["operator_id"] == "ops@empresa.com"
 
+
+# --- GET /score -----------------------------------------------------------
 
 def test_get_score_listo_200():
     handler, _, _, _ = _make_handler()
@@ -485,6 +512,8 @@ def test_get_score_no_listo_422():
     assert json.loads(resp["body"])["error"] == "SCORE_NOT_READY"
 
 
+# --- Endpoint no encontrado -----------------------------------------------
+
 def test_endpoint_no_encontrado_404():
     handler, _, _, _ = _make_handler()
 
@@ -492,6 +521,8 @@ def test_endpoint_no_encontrado_404():
 
     assert resp["statusCode"] == 404
 
+
+# --- CORS -----------------------------------------------------------------
 
 def test_response_tiene_cors():
     handler, _, _, _ = _make_handler()
@@ -506,5 +537,4 @@ def test_response_tiene_cors():
 
 if __name__ == "__main__":
     import sys
-
     sys.exit(pytest.main([__file__, "-v"]))

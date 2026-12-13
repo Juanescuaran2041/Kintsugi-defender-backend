@@ -1,8 +1,7 @@
-"""Lambda handler para la API HTTP (G4, tarea 4.1).
+"""API handler HTTP para Kintsugi Defender (G4, tarea 4.1).
 
-Expone los 9 endpoints del contrato (design.md) sobre API Gateway HTTP:
-
-- POST /runs                      -> crea el Run e inicia Step Functions (202)
+Expone los 9 endpoints del contrato de design.md sobre API Gateway:
+- POST /runs                      -> crea Run e inicia Step Functions (202)
 - GET  /runs/{runId}/status       -> polling de estado (tecnicas, decisiones, veredicto)
 - GET  /runs/{runId}/timeline     -> lista de hallazgos
 - GET  /runs/{runId}/recommendations -> lista de recomendaciones
@@ -12,19 +11,22 @@ Expone los 9 endpoints del contrato (design.md) sobre API Gateway HTTP:
 - POST /killswitch                          -> activar kill switch (200)
 - GET  /runs/{runId}/score                  -> puntaje antes/despues (200 / 422)
 
-Valida el token de operador en `Authorization: Bearer` (D12). Nunca expone
-stack traces al cliente (D4 de design.md: 400/401/404/409/422 sin traces).
+Valida el token de operador en Authorization: Bearer (D12).
+Nunca expone stack traces al cliente (D4: 400/401/404/409/422 sin traces).
 """
 
 from __future__ import annotations
 
-import hashlib
 import json
 import logging
 import uuid
 from datetime import datetime, timezone
 from typing import Any, Callable
 
+from src.application.aplicar_recomendaciones import (
+    AplicarRecomendaciones,
+    UnapprovedRecommendationError,
+)
 from src.application.aprobar_recomendacion import (
     AprobarRecomendacion,
     RecomendacionNoEncontradaError,
@@ -32,17 +34,24 @@ from src.application.aprobar_recomendacion import (
 )
 from src.application.calcular_puntaje import CalcularPuntaje
 from src.application.verificar_evidencia import VerificarEvidencia
-from src.domain.entities.run import RunMode, RunStatus
+from src.domain.entities.decision import DecisionAtacante, DecisionAtacanteOrigen, Veredicto, VeredictoResultado
+from src.domain.entities.run import Run, RunMode, RunStatus
 from src.domain.entities.tecnica_ataque import CATALOGO, Fase, TecnicaID
+from src.domain.ports.evidence_store import EvidenceStore
+from src.domain.ports.kill_switch_port import KillSwitchPort
+from src.domain.ports.log_query_port import LogQueryPort
+from src.domain.ports.reasoning_engine import ReasoningEngine
+from src.domain.ports.remediation_port import RemediationPort
 from src.domain.ports.run_repository import RunRepository
 from src.shared.exceptions import (
+    InfrastructureError,
     RunNotFoundError,
-    UnapprovedRecommendationError,
+    TokenLimitExceededError,
+    ValidationError,
 )
 
 logger = logging.getLogger(__name__)
 
-# CORS headers presentes en todas las respuestas (design.md: CORS section).
 CORS_HEADERS = {
     "Access-Control-Allow-Origin": "*",
     "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
@@ -56,7 +65,13 @@ VALID_MODES = {"live", "replay"}
 class _ApiError(Exception):
     """Error controlado de la API: se traduce a HTTP sin stack trace."""
 
-    def __init__(self, status_code: int, error: str, message: str, field: str | None = None) -> None:
+    def __init__(
+        self,
+        status_code: int,
+        error: str,
+        message: str,
+        field: str | None = None,
+    ) -> None:
         super().__init__(message)
         self.status_code = status_code
         self.error = error
@@ -70,10 +85,13 @@ class ApiHandler:
     def __init__(
         self,
         run_repository: RunRepository,
-        kill_switch: Any,
-        evidence_store: Any,
+        kill_switch: KillSwitchPort,
+        evidence_store: EvidenceStore,
         start_execution: Callable[[dict], str],
         validate_token: Callable[[str | None], bool],
+        reasoning_engine: ReasoningEngine,
+        log_query: LogQueryPort,
+        remediation_port: RemediationPort,
     ) -> None:
         self._repo = run_repository
         self._kill_switch = kill_switch
@@ -81,10 +99,17 @@ class ApiHandler:
         self._start_execution = start_execution
         self._validate_token = validate_token
 
-        # Casos de uso que solo necesitan puertos ya disponibles.
+        # Casos de uso (inyección de puertos).
         self._aprobar = AprobarRecomendacion(run_repository)
-        self._verificar_evidencia = VerificarEvidencia(run_repository, evidence_store)
+        self._aplicar = AplicarRecomendaciones(run_repository, remediation_port)
         self._calcular_puntaje = CalcularPuntaje(run_repository)
+        self._verificar_evidencia = VerificarEvidencia(run_repository, evidence_store)
+        self._ejecutar_ataque = None  # type: ignore[assignment]
+        self._investigar_incidente = None  # type: ignore[assignment]
+        self._generar_recomendacion = None  # type: ignore[assignment]
+
+        self._reasoning_engine = reasoning_engine
+        self._log_query = log_query
 
     # --- Punto de entrada Lambda -------------------------------------------
 
@@ -94,7 +119,10 @@ class ApiHandler:
             method, path, headers, body, path_params = self._parse_event(event)
         except Exception as exc:  # noqa: BLE001 - evento mal formado
             logger.warning("Evento no parseable: %s", exc)
-            return self._response(400, {"error": "VALIDATION_ERROR", "message": "Evento de entrada invalido"})
+            return self._response(400, {
+                "error": "VALIDATION_ERROR",
+                "message": "Evento de entrada invalido",
+            })
 
         # CORS preflight: nunca valida token.
         if method == "OPTIONS":
@@ -104,7 +132,10 @@ class ApiHandler:
         auth = headers.get("authorization") or headers.get("Authorization")
         token = self._extraer_token_bearer(auth)
         if not self._validate_token(token):
-            return self._response(401, {"error": "UNAUTHORIZED", "message": "Falta o es invalido el token de operador"})
+            return self._response(401, {
+                "error": "UNAUTHORIZED",
+                "message": "Falta o es invalido el token de operador",
+            })
 
         try:
             return self._dispatch(method, path, headers, body, path_params)
@@ -114,16 +145,40 @@ class ApiHandler:
                 body_err["field"] = exc.field
             return self._response(exc.status_code, body_err)
         except RunNotFoundError as exc:
-            return self._response(404, {"error": "NOT_FOUND", "message": f"Run '{exc.args[0] if exc.args else exc}' no encontrado."})
+            run_id = exc.args[0] if exc.args else str(exc)
+            return self._response(404, {
+                "error": "NOT_FOUND",
+                "message": f"Run '{run_id}' no encontrado.",
+            })
         except UnapprovedRecommendationError:
-            return self._response(400, {"error": "VALIDATION_ERROR", "message": "No hay recomendaciones aprobadas para aplicar en este run."})
+            return self._response(400, {
+                "error": "VALIDATION_ERROR",
+                "message": "No hay recomendaciones aprobadas para aplicar en este run.",
+            })
         except RecomendacionYaDecididaError as exc:
-            return self._response(409, {"error": "ALREADY_DECIDED", "message": f"La recomendacion '{exc.args[0] if exc.args else exc}' ya tiene una decisión registrada."})
+            rec_id = exc.args[0] if exc.args else str(exc)
+            return self._response(409, {
+                "error": "ALREADY_DECIDED",
+                "message": f"La recomendacion '{rec_id}' ya tiene una decisión registrada.",
+            })
         except RecomendacionNoEncontradaError as exc:
-            return self._response(404, {"error": "NOT_FOUND", "message": f"Recomendacion '{exc.args[0] if exc.args else exc}' no encontrada."})
+            rec_id = exc.args[0] if exc.args else str(exc)
+            return self._response(404, {
+                "error": "NOT_FOUND",
+                "message": f"Recomendacion '{rec_id}' no encontrada.",
+            })
+        except ValidationError as exc:
+            return self._response(400, {
+                "error": "VALIDATION_ERROR",
+                "message": str(exc),
+                "field": exc.field,
+            })
         except Exception as exc:  # noqa: BLE001 - nunca filtrar stack trace al cliente
             logger.exception("Error no controlado en API handler")
-            return self._response(500, {"error": "INTERNAL_ERROR", "message": "Error interno del servidor."})
+            return self._response(500, {
+                "error": "INTERNAL_ERROR",
+                "message": "Error interno del servidor.",
+            })
 
     # --- Dispatch -----------------------------------------------------------
 
@@ -180,6 +235,7 @@ class ApiHandler:
     # --- Endpoints ----------------------------------------------------------
 
     def _handle_post_runs(self, body: Any) -> dict[str, Any]:
+        """POST /runs - Crea un run e inicia Step Functions (202)."""
         mode_str = "live"
         if isinstance(body, dict):
             mode_str = str(body.get("mode", "live")).strip().lower()
@@ -191,13 +247,12 @@ class ApiHandler:
                 mode_str = body.strip().lower()
 
         if mode_str not in VALID_MODES:
-            raise _ApiError(400, "VALIDATION_ERROR", "El campo 'mode' debe ser 'live' o 'replay'.", field="mode")
+            raise _ApiError(400, "VALIDATION_ERROR",
+                "El campo 'mode' debe ser 'live' o 'replay'.", field="mode")
 
         run_id = str(uuid.uuid4())
         ahora = datetime.now(timezone.utc)
         mode = RunMode.LIVE if mode_str == "live" else RunMode.REPLAY
-
-        from src.domain.entities.run import Run
 
         run = Run(
             run_id=run_id,
@@ -213,17 +268,15 @@ class ApiHandler:
         run.updated_at = ahora
         self._repo.save_run(run)
 
-        return self._response(
-            202,
-            {
-                "run_id": run_id,
-                "execution_arn": execution_arn,
-                "status": "pending",
-                "created_at": ahora.isoformat(),
-            },
-        )
+        return self._response(202, {
+            "run_id": run_id,
+            "execution_arn": execution_arn,
+            "status": "pending",
+            "created_at": ahora.isoformat(),
+        })
 
     def _handle_get_status(self, run_id: str) -> dict[str, Any]:
+        """GET /runs/{runId}/status - Polling de estado."""
         run = self._repo.get_run(run_id)
         if run is None:
             raise RunNotFoundError(run_id)
@@ -232,24 +285,22 @@ class ApiHandler:
         decisiones = self._serializar_decisiones(run_id)
         veredicto = self._serializar_veredicto(run)
 
-        return self._response(
-            200,
-            {
-                "run_id": run.run_id,
-                "execution_arn": run.execution_arn,
-                "status": run.status.value,
-                "mode": run.mode.value,
-                "created_at": run.created_at.isoformat() if run.created_at else None,
-                "updated_at": run.updated_at.isoformat() if run.updated_at else None,
-                "score_before": run.score_before,
-                "score_after": run.score_after,
-                "tecnicas": tecnicas,
-                "decisiones": decisiones,
-                "veredicto": veredicto,
-            },
-        )
+        return self._response(200, {
+            "run_id": run.run_id,
+            "execution_arn": run.execution_arn,
+            "status": run.status.value,
+            "mode": run.mode.value,
+            "created_at": run.created_at.isoformat() if run.created_at else None,
+            "updated_at": run.updated_at.isoformat() if run.updated_at else None,
+            "score_before": run.score_before,
+            "score_after": run.score_after,
+            "tecnicas": tecnicas,
+            "decisiones": decisiones,
+            "veredicto": veredicto,
+        })
 
     def _handle_get_timeline(self, run_id: str) -> dict[str, Any]:
+        """GET /runs/{runId}/timeline - Linea de tiempo de hallazgos."""
         run = self._repo.get_run(run_id)
         if run is None:
             raise RunNotFoundError(run_id)
@@ -268,11 +319,11 @@ class ApiHandler:
             }
             for h in hallazgos
         ]
-        # Orden ascendente por timestamp.
         timeline.sort(key=lambda e: e["timestamp"] or "")
         return self._response(200, {"run_id": run_id, "timeline": timeline})
 
     def _handle_get_recommendations(self, run_id: str) -> dict[str, Any]:
+        """GET /runs/{runId}/recommendations - Lista de recomendaciones."""
         run = self._repo.get_run(run_id)
         if run is None:
             raise RunNotFoundError(run_id)
@@ -294,66 +345,58 @@ class ApiHandler:
         return self._response(200, {"run_id": run_id, "recommendations": data})
 
     def _handle_post_approve(self, run_id: str, rec_id: str, body: Any) -> dict[str, Any]:
+        """POST /runs/{runId}/recommendations/{recId}/approve."""
         operator_id = self._obtener_operator_id(body)
         resultado = self._aprobar.aprobar(run_id, rec_id, operator_id)
-        return self._response(
-            200,
-            {
-                "rec_id": resultado.rec_id,
-                "estado": resultado.estado.value,
-                "operator_id": resultado.operador_id,
-                "decision_timestamp": resultado.decision_timestamp,
-            },
-        )
+        return self._response(200, {
+            "rec_id": resultado.rec_id,
+            "estado": resultado.estado.value,
+            "operator_id": resultado.operador_id,
+            "decision_timestamp": resultado.decision_timestamp,
+        })
 
     def _handle_post_reject(self, run_id: str, rec_id: str, body: Any) -> dict[str, Any]:
+        """POST /runs/{runId}/recommendations/{recId}/reject."""
         operator_id = self._obtener_operator_id(body)
         motivo = body.get("reason") if isinstance(body, dict) else None
         resultado = self._aprobar.rechazar(run_id, rec_id, operator_id, motivo)
-        return self._response(
-            200,
-            {
-                "rec_id": resultado.rec_id,
-                "estado": resultado.estado.value,
-                "operator_id": resultado.operador_id,
-                "decision_timestamp": resultado.decision_timestamp,
-            },
-        )
+        return self._response(200, {
+            "rec_id": resultado.rec_id,
+            "estado": resultado.estado.value,
+            "operator_id": resultado.operador_id,
+            "decision_timestamp": resultado.decision_timestamp,
+        })
 
     def _handle_post_verify_evidence(self, run_id: str) -> dict[str, Any]:
+        """POST /runs/{runId}/verify-evidence - Sellar y verificar evidencia."""
         resultado = self._verificar_evidencia.ejecutar(run_id)
         if resultado.integridad == "alterada":
             raise _ApiError(
-                422,
-                "EVIDENCE_TAMPERED",
+                422, "EVIDENCE_TAMPERED",
                 "El hash recalculado no coincide con el manifiesto.",
             )
-        return self._response(
-            200,
-            {
-                "run_id": run_id,
-                "evidencia_id": resultado.evidencia.evidencia_id,
-                "sha256_stored": resultado.sha256_stored,
-                "sha256_calculated": resultado.sha256_calculated,
-                "integrity": resultado.integridad,
-                "sealed_at": resultado.sealed_at,
-            },
-        )
+        return self._response(200, {
+            "run_id": run_id,
+            "evidencia_id": resultado.evidencia.evidencia_id,
+            "sha256_stored": resultado.sha256_stored,
+            "sha256_calculated": resultado.sha256_calculated,
+            "integrity": resultado.integridad,
+            "sealed_at": resultado.sealed_at,
+        })
 
     def _handle_post_killswitch(self, body: Any) -> dict[str, Any]:
+        """POST /killswitch - Activar Kill Switch."""
         operator_id = self._obtener_operator_id(body)
         self._kill_switch.activate()
         ahora = datetime.now(timezone.utc)
-        return self._response(
-            200,
-            {
-                "killswitch": "activated",
-                "activated_at": ahora.isoformat(),
-                "operator_id": operator_id,
-            },
-        )
+        return self._response(200, {
+            "killswitch": "activated",
+            "activated_at": ahora.isoformat(),
+            "operator_id": operator_id,
+        })
 
     def _handle_get_score(self, run_id: str) -> dict[str, Any]:
+        """GET /runs/{runId}/score - Puntaje antes/despues."""
         run = self._repo.get_run(run_id)
         if run is None:
             raise RunNotFoundError(run_id)
@@ -361,24 +404,20 @@ class ApiHandler:
         resultado = self._calcular_puntaje.ejecutar(run_id)
         if resultado.score_after is None:
             raise _ApiError(
-                422,
-                "SCORE_NOT_READY",
+                422, "SCORE_NOT_READY",
                 "El Run aun no ha completado el ciclo completo.",
             )
-        return self._response(
-            200,
-            {
-                "run_id": run_id,
-                "score_before": resultado.score_before,
-                "score_after": resultado.score_after,
-                "delta": resultado.delta,
-                "breakdown": {
-                    "cobertura": resultado.breakdown.cobertura,
-                    "reduccion": resultado.breakdown.reduccion,
-                    "deteccion": resultado.breakdown.deteccion,
-                },
+        return self._response(200, {
+            "run_id": run_id,
+            "score_before": resultado.score_before,
+            "score_after": resultado.score_after,
+            "delta": resultado.delta,
+            "breakdown": {
+                "cobertura": resultado.breakdown.cobertura,
+                "reduccion": resultado.breakdown.reduccion,
+                "deteccion": resultado.breakdown.deteccion,
             },
-        )
+        })
 
     # --- Helpers internos ---------------------------------------------------
 
@@ -400,55 +439,52 @@ class ApiHandler:
                 t.status.value if hasattr(t.status, "value") else t.status
             )
 
-        # Decisiones para obtener la explicacion (razonamiento).
         decisiones_initial = {
-            d.tecnica_propuesta: d for d in self._repo.list_decisiones(run_id, "initial")
+            d.tecnica_propuesta: d
+            for d in self._repo.list_decisiones(run_id, "initial")
         }
         decisiones_reattack = {
-            d.tecnica_propuesta: d for d in self._repo.list_decisiones(run_id, "reattack")
+            d.tecnica_propuesta: d
+            for d in self._repo.list_decisiones(run_id, "reattack")
         }
 
         resultado: list[dict[str, Any]] = []
         for tecnica_id, nombre, descripcion in CATALOGO:
             clave = tecnica_id.value
             estados = estado_por_tecnica[clave]
-            # Explicacion: razonamiento de la decision (reattack tiene prioridad).
             decision = decisiones_reattack.get(clave) or decisiones_initial.get(clave)
             explicacion = decision.razonamiento if decision else None
-            resultado.append(
-                {
-                    "id": clave,
-                    "inicial": estados["inicial"],
-                    "reataque": estados["reataque"],
-                    "explicacion": explicacion,
-                }
-            )
+            resultado.append({
+                "id": clave,
+                "inicial": estados["inicial"],
+                "reataque": estados["reataque"],
+                "explicacion": explicacion,
+            })
         return resultado
 
     def _serializar_decisiones(self, run_id: str) -> list[dict[str, Any]]:
+        """Serializa las decisiones del atacante (bitacora)."""
         decisiones: list[dict[str, Any]] = []
         for fase in ("initial", "reattack"):
             for d in self._repo.list_decisiones(run_id, fase):
-                decisiones.append(
-                    {
-                        "paso": d.paso,
-                        "fase": d.fase,
-                        "observacion": d.observacion,
-                        "razonamiento": d.razonamiento,
-                        "tecnica_propuesta": d.tecnica_propuesta,
-                        "aceptada": d.aceptada,
-                        "motivo_rechazo": d.motivo_rechazo,
-                        "origen": d.origen.value if d.origen else None,
-                        "resultado": d.resultado,
-                        "timestamp": d.timestamp.isoformat() if d.timestamp else None,
-                    }
-                )
-        # Ordenar por paso y fase.
+                decisiones.append({
+                    "paso": d.paso,
+                    "fase": d.fase,
+                    "observacion": d.observacion,
+                    "razonamiento": d.razonamiento,
+                    "tecnica_propuesta": d.tecnica_propuesta,
+                    "aceptada": d.aceptada,
+                    "motivo_rechazo": d.motivo_rechazo,
+                    "origen": d.origen.value if d.origen else None,
+                    "resultado": d.resultado,
+                    "timestamp": d.timestamp.isoformat() if d.timestamp else None,
+                })
         decisiones.sort(key=lambda d: (d["fase"], d["paso"]))
         return decisiones
 
     @staticmethod
     def _serializar_veredicto(run: Any) -> dict[str, Any] | None:
+        """Serializa el veredicto del defensor."""
         if run.veredicto is None:
             return None
         v = run.veredicto
@@ -462,12 +498,14 @@ class ApiHandler:
 
     @staticmethod
     def _obtener_operator_id(body: Any) -> str:
+        """Extrae operator_id del cuerpo de la petición."""
         if isinstance(body, dict):
             return str(body.get("operator_id", ""))
         return ""
 
     @staticmethod
     def _extraer_token_bearer(auth: str | None) -> str | None:
+        """Extrae el token Bearer del header Authorization."""
         if not auth:
             return None
         partes = auth.strip().split()
@@ -479,7 +517,7 @@ class ApiHandler:
 
     @staticmethod
     def _parse_event(event: dict[str, Any]) -> tuple[str, str, dict[str, str], Any, dict[str, str]]:
-        # Formato 2.0 (payload version 2.0) y 1.0.
+        """Parsea un evento de API Gateway (formato 1.0 o 2.0)."""
         if "requestContext" in event and "http" in event.get("requestContext", {}):
             method = event["requestContext"]["http"].get("method", "")
             path = event.get("rawPath", "")
@@ -496,12 +534,12 @@ class ApiHandler:
             path_params = event.get("pathParameters") or {}
 
         body = ApiHandler._decode_body(body_raw, is_b64)
-        # Normalizar cabeceras a lower-case para acceso simple.
         headers_norm = {str(k).lower(): v for k, v in headers.items()}
         return method.upper(), path, headers_norm, body, path_params
 
     @staticmethod
     def _decode_body(body_raw: Any, is_b64: bool) -> Any:
+        """Decodifica el cuerpo de la petición (base64 opcional, JSON o texto)."""
         if body_raw is None:
             return None
         if is_b64:
@@ -521,6 +559,7 @@ class ApiHandler:
 
     @staticmethod
     def _response(status_code: int, body: Any) -> dict[str, Any]:
+        """Construye una respuesta HTTP con headers CORS."""
         return {
             "statusCode": status_code,
             "headers": dict(CORS_HEADERS),
