@@ -62,10 +62,10 @@ Las tareas se reparten por **grupos con carriles paralelos**, no por días. G0 d
 
 ## G0 — Base (bloquea G1 y G2)
 
-- [ ] 0.1 Estructura, `pyproject.toml` (boto3, pytest, hypothesis, aws-cdk-lib) y `__init__.py` — _R13.1_
-- [ ] 0.2 Entidades de dominio, `shared/exceptions.py`, `shared/config.py` (D1, D8, D14) — _R2.1, R3.2, R5.1, R6.1_
-- [ ] 0.3 Siete puertos `typing.Protocol` (D2, D9, D14) y test que falla si `domain/` o `application/` importan boto3/botocore — _R13.1, R13.2_
-- [ ] 0.4 Fakes de los siete puertos — _R13.3, R13.4_
+- [x] 0.1 Estructura, `pyproject.toml` (boto3, pytest, hypothesis, aws-cdk-lib) y `__init__.py` — _R13.1_
+- [x] 0.2 Entidades de dominio, `shared/exceptions.py`, `shared/config.py` (D1, D8, D14) — _R2.1, R3.2, R5.1, R6.1_
+- [x] 0.3 Siete puertos `typing.Protocol` (D2, D9, D14) y test que falla si `domain/` o `application/` importan boto3/botocore — _R13.1, R13.2_
+- [x] 0.4 Fakes de los siete puertos — _R13.3, R13.4_
 
 ## G1 — Casos de uso (cada uno con sus tests unitarios con fakes)
 
