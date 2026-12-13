@@ -39,6 +39,7 @@ Las tareas se reparten por **grupos con carriles paralelos**, no por días. G0 d
 | D11 | **Modo replay no toca el laboratorio**: atacante, defensor y apply usan datos grabados (`replay_attack_tools.py`). Es el modo de la demo, porque CloudTrail puede tardar más de 5 min en entregar eventos. |
 | D12 | La API exige un token de operador en `Authorization: Bearer`, salvo `OPTIONS`. Sin él, cualquiera con la URL puede lanzar ataques o aplicar cambios IAM. |
 | D13 | Puntaje: `cobertura` = técnicas `blocked`/`detected` ÷ 5 (`detected` = cubierta por una detección **aplicada**); `reducción` = 1 − recursos_tocados_después ÷ antes (0 en el ataque inicial); `detección` = max(0, 1 − segundos_hasta_detectar ÷ timeout). |
+| D14 | **G0 congela lo que comparten G1–G3:** enum `AccionRemediacion` (catálogo de D7) y `Recomendacion.accion`; séptimo puerto `RemediationPort.apply(accion)`; `TecnicaAtaque.fase`; `Run.task_token` y `score_breakdown`; en `config.py`, los nombres de variables de recursos (tablas, buckets, parámetro SSM, ARN de la máquina de estados, secreto del token) y el esquema PK/SK de design.md. El token de operador se genera en Secrets Manager (3.3) y lo lee `api_handler`. |
 
 ---
 
@@ -47,9 +48,9 @@ Las tareas se reparten por **grupos con carriles paralelos**, no por días. G0 d
 ## G0 — Base (bloquea G1 y G2)
 
 - [ ] 0.1 Estructura, `pyproject.toml` (boto3, pytest, hypothesis, aws-cdk-lib) y `__init__.py` — _R13.1_
-- [ ] 0.2 Entidades de dominio, `shared/exceptions.py`, `shared/config.py` (D1, D8) — _R2.1, R3.2, R5.1, R6.1_
-- [ ] 0.3 Seis puertos `typing.Protocol` (D2, D9) y test que falla si `domain/` o `application/` importan boto3/botocore — _R13.1, R13.2_
-- [ ] 0.4 Fakes de los seis puertos — _R13.3, R13.4_
+- [ ] 0.2 Entidades de dominio, `shared/exceptions.py`, `shared/config.py` (D1, D8, D14) — _R2.1, R3.2, R5.1, R6.1_
+- [ ] 0.3 Siete puertos `typing.Protocol` (D2, D9, D14) y test que falla si `domain/` o `application/` importan boto3/botocore — _R13.1, R13.2_
+- [ ] 0.4 Fakes de los siete puertos — _R13.3, R13.4_
 
 ## G1 — Casos de uso (cada uno con sus tests unitarios con fakes)
 
@@ -65,7 +66,7 @@ Las tareas se reparten por **grupos con carriles paralelos**, no por días. G0 d
 
 - [ ] 2.1 `dynamo_run_repository.py`, custodia con `attribute_not_exists(SK)` — _R5.3, R7.2, R9.2_
 - [ ] 2.2 `boto3_attack_tools.py` + aplicación de las acciones del catálogo (D3, D6, D7) — _R2.1, R2.2, R2.4_
-- [ ] 2.3 `replay_attack_tools.py` (D11) — _R11.2_
+- [ ] 2.3 `replay_attack_tools.py` (D11): una técnica devuelve `AccessDenied` **solo** si se aplicó la acción que la cubre — _R11.2_
 - [ ] 2.4 `ssm_kill_switch.py` — _R2.3_
 - [ ] 2.5 `athena_log_query.py` (live y replay) — _R3.1, R11_
 - [ ] 2.6 `bedrock_reasoning.py`: `converse`, límite de tokens, Guardrails. Confirmar antes que el `BEDROCK_MODEL_ID` está habilitado en la cuenta (puede requerir un inference profile) — _R2.5, R2.7, R12.2_
@@ -85,7 +86,7 @@ Las tareas se reparten por **grupos con carriles paralelos**, no por días. G0 d
 
 ## G5 — Replay, despliegue y extremo a extremo
 
-- [ ] 5.1 `tests/fixtures/cloudtrail_replay.json` con las cinco técnicas, ataque y reataque — _R3.4, R11.2_
+- [ ] 5.1 `tests/fixtures/cloudtrail_replay.json` con las cinco técnicas; el reataque depende de las acciones aplicadas (rechazar todo no mejora el puntaje) — _R3.4, R11.2_
 - [ ] 5.2 `cdk synth` y `cdk deploy` en la cuenta lab (pedir confirmación: crea recursos con costo) — _R1.1_
 - [ ] 5.3 Run completo en `replay` contra la API desplegada, con el dashboard — _R10.6_
 - [ ] 5.4 *Si sobra tiempo:* run completo en `live` — _R11.1_
