@@ -40,6 +40,7 @@ Las tareas se reparten por **grupos con carriles paralelos**, no por días. G0 d
 | D12 | La API exige un token de operador en `Authorization: Bearer`, salvo `OPTIONS`. Sin él, cualquiera con la URL puede lanzar ataques o aplicar cambios IAM. |
 | D13 | Puntaje: `cobertura` = técnicas `blocked`/`detected` ÷ 5 (`detected` = cubierta por una detección **aplicada**); `reducción` = 1 − recursos_tocados_después ÷ antes (0 en el ataque inicial); `detección` = max(0, 1 − segundos_hasta_detectar ÷ timeout). |
 | D14 | **G0 congela lo que comparten G1–G3:** enum `AccionRemediacion` (catálogo de D7) y `Recomendacion.accion`; séptimo puerto `RemediationPort.apply(accion)`; `TecnicaAtaque.fase`; `Run.task_token` y `score_breakdown`; en `config.py`, los nombres de variables de recursos (tablas, buckets, parámetro SSM, ARN de la máquina de estados, secreto del token) y el esquema PK/SK de design.md. El token de operador se genera en Secrets Manager (3.3) y lo lee `api_handler`. |
+| D15 | `GET /runs/{runId}/status` incluye `tecnicas: [{id, inicial, reataque}]`, con valores `success` \| `blocked` \| `detected` \| `error` \| `null` (sin ejecutar). Sin esto el dashboard no puede mostrar qué cambió en el reataque (R8.2). |
 
 ---
 
@@ -80,7 +81,7 @@ Las tareas se reparten por **grupos con carriles paralelos**, no por días. G0 d
 
 ## G4 — Handlers y orquestación
 
-- [ ] 4.1 `api_handler.py`: los nueve endpoints, validación, 400/401/404/409/422 sin stack traces, token (D12), `StartExecution` → 202 — _R10_
+- [ ] 4.1 `api_handler.py`: los nueve endpoints (status con `tecnicas`, D15), validación, 400/401/404/409/422 sin stack traces, token (D12), `StartExecution` → 202 — _R10_
 - [ ] 4.2 `task_handler.py`: un handler que despacha por `action`, guarda `task_token`, reinicia kill switch en `InitRun` (D8, D10) — _R7.1, R10.2, R10.3_
 - [ ] 4.3 Test del ciclo completo en memoria: handlers + fakes, de `POST /runs` al puntaje — _R10, R13.4_
 
