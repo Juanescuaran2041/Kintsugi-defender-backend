@@ -644,7 +644,8 @@ Todos los endpoints permiten:
   "created_at": "2024-01-15T10:30:00Z",
   "updated_at": "2024-01-15T10:35:12Z",
   "score_before": null,
-  "score_after": null
+  "score_after": null,
+  "tecnicas": [{ "id": "T1530", "inicial": "success", "reataque": null }]
 }
 ```
 
