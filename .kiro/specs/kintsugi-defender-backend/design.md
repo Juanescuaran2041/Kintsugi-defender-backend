@@ -645,7 +645,7 @@ Todos los endpoints permiten:
   "updated_at": "2024-01-15T10:35:12Z",
   "score_before": null,
   "score_after": null,
-  "tecnicas": [{ "id": "T1530", "inicial": "success", "reataque": null }]
+  "tecnicas": [{ "id": "T1530", "inicial": "success", "reataque": null, "explicacion": "Lee un objeto del bucket señuelo." }]
 }
 ```
 
