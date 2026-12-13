@@ -2,6 +2,16 @@
 
 ## Overview
 
+**Entrega: lunes 14-dic-2026, 23:59 CDMX.** Criterios del jurado en `docs/hackathon.md`.
+
+| Cuándo | Meta |
+|---|---|
+| Sáb 12 | G0 y frontend F0 |
+| Dom 13 | G1–G4, frontend F1–F3 y **primer despliegue**; dashboard en modo mock publicado como respaldo |
+| Lun 14 | G5, README y video; **entregar antes de las 20:00** |
+
+**Si falta tiempo, se recorta en este orden:** opcionales, 5.4 (`live`), pulido visual.
+
 Las tareas se reparten por **grupos con carriles paralelos**, no por días. G0 desbloquea todo; G1, G2 y G3 avanzan a la vez; G4 y G5 integran. Las tareas con `*` son opcionales y van al final. `R#.#` = requirement y criterio de aceptación.
 
 | Grupo | Contenido | Depende de | Paralelo con |
@@ -30,17 +40,20 @@ Las tareas se reparten por **grupos con carriles paralelos**, no por días. G0 d
 | D2 | Nombres: `kill_switch_port.py`, `ssm_kill_switch.py`, `tests/unit/fakes/`. Kill switch en SSM. |
 | D3 | T1526 = `s3:ListBuckets` (no `ec2:DescribeRegions`). |
 | D4 | Step Functions **Standard**. Estados: Attack → Investigate → Recommend → WaitApproval → Apply → Reattack → Score → Seal. El kill switch se comprueba dentro del caso de uso, sin estado propio. |
-| D5 | Sin Strands. El atacante sigue un orden fijo y no usa LLM; Bedrock `converse` solo para hipótesis y recomendaciones (con Guardrails). |
+| D5 | Sin Strands. El atacante sigue un **orden fijo**; tras cada técnica, Bedrock escribe una explicación corta (`TecnicaAtaque.explicacion`, visible en `tecnicas[].explicacion`). Si Bedrock falla o Guardrails la bloquea, se usa un texto fijo y el paso no falla. Bedrock también genera hipótesis y recomendaciones. |
 | D6 | Todas las técnicas del atacante usan las **credenciales del usuario señuelo**, que tiene el permissions boundary. Si no, las remediaciones no cambian el reataque. |
 | D7 | `aplicar_recomendaciones` solo ejecuta acciones de un **catálogo cerrado** (deny inline sobre el usuario señuelo, alarma, regla de detección). El JSON que escribe el LLM se muestra al operador, nunca se ejecuta tal cual. |
 | D8 | El `Run` guarda `task_token` y `score_breakdown`. Al decidir la última recomendación se llama `SendTaskSuccess`; un rechazo nunca llama `SendTaskFailure` (R7.4). |
 | D9 | `RunRepository` añade `save_tecnica` / `list_tecnicas(run_id, fase)` (`initial` \| `reattack`), usa `get_recomendacion(run_id, rec_id)` y `append_custody_entry(run_id, actor, action, detail)`. Sin GSIs: no hay endpoint que los use. |
 | D10 | El kill switch se reinicia al crear un Run nuevo (`InitRun`). |
-| D11 | **Modo replay no toca el laboratorio**: atacante, defensor y apply usan datos grabados (`replay_attack_tools.py`). Es el modo de la demo, porque CloudTrail puede tardar más de 5 min en entregar eventos. |
+| D11 | **En `replay`, ataque, apply y reataque son reales** contra el laboratorio; solo los registros vienen de un dataset grabado en formato CloudTrail, consultado con **Athena** en su propia tabla. `SIMULATED_LAB=1` (al desplegar) simula el laboratorio para desarrollo local y como respaldo. |
 | D12 | La API exige un token de operador en `Authorization: Bearer`, salvo `OPTIONS`. Sin él, cualquiera con la URL puede lanzar ataques o aplicar cambios IAM. |
 | D13 | Puntaje: `cobertura` = técnicas `blocked`/`detected` ÷ 5 (`detected` = cubierta por una detección **aplicada**); `reducción` = 1 − recursos_tocados_después ÷ antes (0 en el ataque inicial); `detección` = max(0, 1 − segundos_hasta_detectar ÷ timeout). |
 | D14 | **G0 congela lo que comparten G1–G3:** enum `AccionRemediacion` (catálogo de D7) y `Recomendacion.accion`; séptimo puerto `RemediationPort.apply(accion)`; `TecnicaAtaque.fase`; `Run.task_token` y `score_breakdown`; en `config.py`, los nombres de variables de recursos (tablas, buckets, parámetro SSM, ARN de la máquina de estados, secreto del token) y el esquema PK/SK de design.md. El token de operador se genera en Secrets Manager (3.3) y lo lee `api_handler`. |
 | D15 | `GET /runs/{runId}/status` incluye `tecnicas: [{id, inicial, reataque}]`, con valores `success` \| `blocked` \| `detected` \| `error` \| `null` (sin ejecutar). Sin esto el dashboard no puede mostrar qué cambió en el reataque (R8.2). |
+| D16 | El laboratorio conserva estado: `RemediationPort.reset()` quita en `InitRun` las políticas y alarmas de runs anteriores, junto al reinicio del kill switch. |
+| D17 | Modelo por defecto: un inference profile disponible, `us.anthropic.claude-haiku-4-5-20251001-v1:0` (Claude 3.5 Sonnet v2 ya no aparece). El rol de Lambda necesita `bedrock:InvokeModel` sobre el profile y sobre el `foundation-model` en cada región a la que enruta. |
+| D18 | `AttackToolsPort` expone `validate_target_arn`, `target_arn(tecnica)` y `execute(tecnica)`; las credenciales del señuelo viven en el adaptador y no cruzan el dominio. |
 
 ---
 
@@ -67,7 +80,7 @@ Las tareas se reparten por **grupos con carriles paralelos**, no por días. G0 d
 
 - [ ] 2.1 `dynamo_run_repository.py`, custodia con `attribute_not_exists(SK)` — _R5.3, R7.2, R9.2_
 - [ ] 2.2 `boto3_attack_tools.py` + aplicación de las acciones del catálogo (D3, D6, D7) — _R2.1, R2.2, R2.4_
-- [ ] 2.3 `replay_attack_tools.py` (D11): una técnica devuelve `AccessDenied` **solo** si se aplicó la acción que la cubre — _R11.2_
+- [ ] 2.3 `simulated_lab.py` (`SIMULATED_LAB=1`, D11): una técnica devuelve `AccessDenied` **solo** si se aplicó la acción que la cubre — _R11.2_
 - [ ] 2.4 `ssm_kill_switch.py` — _R2.3_
 - [ ] 2.5 `athena_log_query.py` (live y replay) — _R3.1, R11_
 - [ ] 2.6 `bedrock_reasoning.py`: `converse`, límite de tokens, Guardrails. Confirmar antes que el `BEDROCK_MODEL_ID` está habilitado en la cuenta (puede requerir un inference profile) — _R2.5, R2.7, R12.2_
@@ -82,12 +95,12 @@ Las tareas se reparten por **grupos con carriles paralelos**, no por días. G0 d
 ## G4 — Handlers y orquestación
 
 - [ ] 4.1 `api_handler.py`: los nueve endpoints (status con `tecnicas`, D15), validación, 400/401/404/409/422 sin stack traces, token (D12), `StartExecution` → 202 — _R10_
-- [ ] 4.2 `task_handler.py`: un handler que despacha por `action`, guarda `task_token`, reinicia kill switch en `InitRun` (D8, D10) — _R7.1, R10.2, R10.3_
+- [ ] 4.2 `task_handler.py`: un handler que despacha por `action`, guarda `task_token`, en `InitRun` reinicia kill switch y laboratorio (D8, D10, D16) — _R7.1, R10.2, R10.3_
 - [ ] 4.3 Test del ciclo completo en memoria: handlers + fakes, de `POST /runs` al puntaje — _R10, R13.4_
 
 ## G5 — Replay, despliegue y extremo a extremo
 
-- [ ] 5.1 `tests/fixtures/cloudtrail_replay.json` con las cinco técnicas; el reataque depende de las acciones aplicadas (rechazar todo no mejora el puntaje) — _R3.4, R11.2_
+- [ ] 5.1 `tests/fixtures/cloudtrail_replay.json` en formato CloudTrail con las cinco técnicas, cargado en S3 para Athena — _R3.4, R11.2_
 - [ ] 5.2 `cdk synth` y `cdk deploy` en la cuenta lab (pedir confirmación: crea recursos con costo) — _R1.1_
 - [ ] 5.3 Run completo en `replay` contra la API desplegada, con el dashboard — _R10.6_
 - [ ] 5.4 *Si sobra tiempo:* run completo en `live` — _R11.1_
@@ -96,7 +109,10 @@ Las tareas se reparten por **grupos con carriles paralelos**, no por días. G0 d
 
 - [ ] 6.1 `docs/api.md` (copiar el contrato de design.md) y `docs/scoring-formula.md` (D13) — _R9.3, R10.1_
 - [ ] 6.2 `scripts/teardown.sh` y `teardown.ps1`: vaciar con `BypassGovernanceRetention`, borrar access keys, luego `cdk destroy` — _R1.2, R12.4_
-- [ ] 6.3 `README.md`: diagrama, despliegue, variables, guion de demo — _R1_
+- [ ] 6.3 `README.md`: despliegue, variables, limpieza. El token del jurado va **solo en el formulario de entrega**, nunca en el repo — _R1_
+- [ ] 6.4 Diagrama de arquitectura y para qué se usa cada servicio AWS (35% de la nota)
+- [ ] 6.5 Video **de máximo 5 min** (apuntar a 4:30; pasarse descalifica): problema e impacto, arquitectura AWS, demo en vivo, qué tiene de nuevo
+- [ ] 6.6 Entregar: repo público, enlace de la demo, video, integrantes que contribuyeron
 
 ## Opcionales
 
@@ -119,8 +135,9 @@ Las tareas se reparten por **grupos con carriles paralelos**, no por días. G0 d
     { "id": 5, "tasks": ["4.1", "4.2", "5.1"] },
     { "id": 6, "tasks": ["3.3", "4.3", "6.2"] },
     { "id": 7, "tasks": ["5.2"] },
-    { "id": 8, "tasks": ["5.3", "6.3"] },
-    { "id": 9, "tasks": ["5.4", "7.1", "7.2", "7.3"] }
+    { "id": 8, "tasks": ["5.3", "6.3", "6.4"] },
+    { "id": 9, "tasks": ["5.4", "6.5", "7.1", "7.2", "7.3"] },
+    { "id": 10, "tasks": ["6.6"] }
   ]
 }
 ```

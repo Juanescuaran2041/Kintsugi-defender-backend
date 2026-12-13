@@ -59,7 +59,7 @@ graph TB
 
     subgraph "AWS Services"
         DDB[(DynamoDB)]
-        BEDROCK[Amazon Bedrock\nClaude 3.5 Sonnet]
+        BEDROCK[Amazon Bedrock\nClaude Haiku 4.5]
         ATHENA[Amazon Athena]
         S3_EV[S3 Evidence\nObject Lock]
         S3_CT[S3 CloudTrail Logs]
@@ -1016,7 +1016,7 @@ Archivo principal: `infra/kintsugi_stack.py`. Un solo stack `KintsugiDefenderSta
 
 | Variable | Valor por defecto | Descripción |
 |---|---|---|
-| `BEDROCK_MODEL_ID` | `anthropic.claude-3-5-sonnet-20241022-v2:0` | Modelo Bedrock |
+| `BEDROCK_MODEL_ID` | `us.anthropic.claude-haiku-4-5-20251001-v1:0` | Modelo Bedrock |
 | `ATTACKER_MAX_STEPS` | `10` | Máximo de pasos del agente atacante |
 | `MAX_TOKENS_PER_INVOKE` | `4096` | Máximo de tokens por invocación Bedrock |
 | `CLOUDTRAIL_POLL_TIMEOUT_SECONDS` | `300` | Timeout de polling en modo live |

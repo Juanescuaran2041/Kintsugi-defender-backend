@@ -6,7 +6,7 @@
 |-------|-----------|
 | Runtime | Python 3.12 |
 | AI Agents | Fixed-order attacker; defender uses Bedrock `converse` |
-| LLM | Amazon Bedrock — Claude 3.5 Sonnet v2 (`anthropic.claude-3-5-sonnet-20241022-v2:0`), model ID configurable via `BEDROCK_MODEL_ID` env var |
+| LLM | Amazon Bedrock — Claude Haiku 4.5 (`us.anthropic.claude-haiku-4-5-20251001-v1:0`), model ID configurable via `BEDROCK_MODEL_ID` env var |
 | Orchestration | AWS Step Functions Standard Workflow (required for `waitForTaskToken` human approval) |
 | API | Amazon API Gateway HTTP API + AWS Lambda |
 | Log Source | AWS CloudTrail (management events + data events on decoy bucket) |
@@ -54,7 +54,7 @@ All tuneable parameters are set via environment variables. Never hardcode limits
 
 | Variable | Purpose | Default |
 |----------|---------|---------|
-| `BEDROCK_MODEL_ID` | Bedrock model for both agents | `anthropic.claude-3-5-sonnet-20241022-v2:0` |
+| `BEDROCK_MODEL_ID` | Bedrock model for both agents | `us.anthropic.claude-haiku-4-5-20251001-v1:0` |
 | `AWS_DEFAULT_REGION` | Deployment region | `us-east-1` |
 | `LAB_ACCOUNT_ID` | Expected lab account ID for allowlist validation | required |
 | `ATTACKER_MAX_STEPS` | Max steps per attacker execution | `10` |
