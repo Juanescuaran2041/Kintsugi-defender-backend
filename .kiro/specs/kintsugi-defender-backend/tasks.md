@@ -69,7 +69,7 @@ Las tareas se reparten por **grupos con carriles paralelos**, no por días. G0 d
 - [x] 0.2 Entidades de dominio, `shared/exceptions.py`, `shared/config.py` (D1, D8, D14) — _R2.1, R3.2, R5.1, R6.1_
 - [x] 0.3 Siete puertos `typing.Protocol` (D2, D9, D14) y test que falla si `domain/` o `application/` importan boto3/botocore — _R13.1, R13.2_
 - [x] 0.4 Fakes de los siete puertos — _R13.3, R13.4_
-- [ ] 0.5 **Antes de 1.1, 1.2 y 2.1:** `DecisionAtacante`, `Veredicto`, `Run.veredicto`; `RunRepository.save_decision(run_id, decision)` y `list_decisiones(run_id, fase)`; SK `DECISION#{fase}#{paso:03d}`; ampliar el fake y sus tests — _D20, D21_
+- [x] 0.5 **Antes de 1.1, 1.2 y 2.1:** `DecisionAtacante`, `Veredicto`, `Run.veredicto`; `RunRepository.save_decision(run_id, decision)` y `list_decisiones(run_id, fase)`; SK `DECISION#{fase}#{paso:03d}`; ampliar el fake y sus tests — _D20, D21_
 
 ## G1 — Casos de uso (cada uno con sus tests unitarios con fakes)
 

@@ -3,6 +3,7 @@ from datetime import datetime
 from enum import Enum
 
 from .hallazgo import Hipotesis
+from .decision import Veredicto
 
 
 class RunMode(str, Enum):
@@ -40,3 +41,4 @@ class Run:
     recursos_tocados: list[str] = field(default_factory=list)
     iocs: dict[str, list[str]] = field(default_factory=dict)
     segundos_deteccion: float | None = None
+    veredicto: Veredicto | None = None

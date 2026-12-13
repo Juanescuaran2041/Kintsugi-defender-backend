@@ -91,3 +91,7 @@ def sk_recommendation(rec_id: str) -> str:
 
 def sk_custody(timestamp_iso: str, unique_id: str) -> str:
     return f"CUSTODY#{timestamp_iso}#{unique_id}"
+
+
+def sk_decision(fase: str, paso: int) -> str:  # tabla runs
+    return f"DECISION#{fase}#{paso:03d}"

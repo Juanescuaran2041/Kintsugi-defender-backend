@@ -3,6 +3,7 @@ from datetime import datetime, timezone
 
 import pytest
 
+from src.domain.entities.decision import DecisionAtacante, DecisionAtacanteOrigen
 from src.domain.entities.evidencia import AccionCustodia
 from src.domain.entities.recomendacion import CUBRE, AccionRemediacion
 from src.domain.entities.run import Run, RunMode, RunStatus
@@ -49,6 +50,63 @@ def test_repository_stores_copies_and_custody_only_grows():
 
 def test_every_remediation_action_covers_something():
     assert set(CUBRE) == set(AccionRemediacion)
+
+
+def test_save_and_list_decisiones():
+    repo = fakes.FakeRunRepository()
+    repo.save_run(Run("r1", RunMode.REPLAY, RunStatus.PENDING, datetime.now(timezone.utc)))
+
+    d1 = DecisionAtacante(
+        paso=1,
+        fase="initial",
+        observacion="clave filtrada detectada",
+        razonamiento="la access key del usuario señuelo está activa",
+        tecnica_propuesta="T1078.004",
+        aceptada=True,
+        origen=DecisionAtacanteOrigen.LLM,
+        resultado="success",
+    )
+    d2 = DecisionAtacante(
+        paso=2,
+        fase="initial",
+        observacion="listando usuarios",
+        razonamiento="enumerar cuentas IAM",
+        tecnica_propuesta="T1087.004",
+        aceptada=False,
+        motivo_rechazo="técnica ya ejecutada en esta fase",
+        origen=DecisionAtacanteOrigen.FALLBACK,
+        resultado="blocked",
+    )
+    repo.save_decision("r1", d1)
+    repo.save_decision("r1", d2)
+
+    inicial = repo.list_decisiones("r1", "initial")
+    reattack = repo.list_decisiones("r1", "reattack")
+
+    assert len(inicial) == 2
+    assert len(reattack) == 0
+    assert inicial[0].paso == 1
+    assert inicial[0].tecnica_propuesta == "T1078.004"
+    assert inicial[1].paso == 2
+    assert inicial[1].aceptada is False
+    assert inicial[1].motivo_rechazo == "técnica ya ejecutada en esta fase"
+
+
+def test_decisiones_are_copies():
+    repo = fakes.FakeRunRepository()
+    repo.save_run(Run("r1", RunMode.REPLAY, RunStatus.PENDING, datetime.now(timezone.utc)))
+
+    d = DecisionAtacante(
+        paso=1,
+        fase="initial",
+        observacion="obs",
+        razonamiento="raz",
+        tecnica_propuesta="T1078.004",
+        aceptada=True,
+    )
+    repo.save_decision("r1", d)
+    d.tecnica_propuesta = "T1530"
+    assert repo.list_decisiones("r1", "initial")[0].tecnica_propuesta == "T1078.004"
 
 
 def test_config_reads_environment():
