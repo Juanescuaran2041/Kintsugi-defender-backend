@@ -1,0 +1,13 @@
+[project]
+name = "kintsugi-defender"
+version = "0.1.0"
+requires-python = ">=3.12"
+dependencies = ["boto3"]
+
+[project.optional-dependencies]
+dev = ["pytest", "hypothesis"]
+cdk = ["aws-cdk-lib", "constructs"]
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["tests"]
