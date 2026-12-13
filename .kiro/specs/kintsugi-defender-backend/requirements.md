@@ -1,5 +1,7 @@
 # Requirements Document
 
+> **Revisión 2026-12-12:** la sección *Decisiones* de `tasks.md` prevalece sobre este documento.
+
 ## Introduction
 
 Kintsugi Defender is the backend of a Purple Team simulation platform. Two AI agents orchestrated by AWS Step Functions operate inside an isolated AWS laboratory account: the Attacker Agent emulates MITRE ATT&CK techniques from a closed catalog against decoy resources, while the Defender Agent investigates exclusively through CloudTrail logs, reconstructs the incident timeline, calculates the blast radius, seals forensic evidence, and generates typed remediation recommendations. The full cycle is: attack → investigate → recommend → human approval → apply → verification re-attack → before/after score.

@@ -1,8 +1,10 @@
 # Design Document
 
+> **Revisión 2026-12-12:** la sección *Decisiones* de `tasks.md` prevalece sobre este documento.
+
 ## Overview
 
-Kintsugi Defender Backend es un sistema Purple Team construido sobre arquitectura hexagonal ligera. Dos agentes de IA (Atacante y Defensor) se orquestan mediante AWS Step Functions Express Workflows y se exponen a través de una API REST en API Gateway. El dominio y los casos de uso son completamente agnósticos a AWS; toda la infraestructura vive en adaptadores de salida e infra CDK.
+Kintsugi Defender Backend es un sistema Purple Team construido sobre arquitectura hexagonal ligera. Dos agentes de IA (Atacante y Defensor) se orquestan mediante AWS Step Functions Standard Workflows y se exponen a través de una API REST en API Gateway. El dominio y los casos de uso son completamente agnósticos a AWS; toda la infraestructura vive en adaptadores de salida e infra CDK.
 
 ---
 
@@ -62,7 +64,7 @@ graph TB
         S3_EV[S3 Evidence\nObject Lock]
         S3_CT[S3 CloudTrail Logs]
         CT[CloudTrail]
-        SFNEXP[Step Functions\nExpress Workflow]
+        SFNEXP[Step Functions\nStandard Workflow]
         GUARDRAILS[Bedrock Guardrails]
         BUDGETS[AWS Budgets]
     end
@@ -477,7 +479,7 @@ Tabla **append-only** (ningún ítem es eliminado ni sobreescrito). Se usa `PutI
 
 ## Step Functions State Machine
 
-La máquina de estados es un **Express Workflow** (duración < 5 min en modo normal; hasta 24 h si espera aprobación humana → usar Standard Workflow).
+La máquina de estados es un **Standard Workflow**: puede esperar la aprobación humana durante horas.
 
 > **Decisión de arquitectura:** se usa **Standard Workflow** por el patrón `waitForTaskToken` necesario para la aprobación humana (Express Workflows no soportan `.waitForTaskToken` de forma nativa en la SDK de integración optimizada).
 
@@ -1014,15 +1016,15 @@ Archivo principal: `infra/kintsugi_stack.py`. Un solo stack `KintsugiDefenderSta
 | Variable | Valor por defecto | Descripción |
 |---|---|---|
 | `BEDROCK_MODEL_ID` | `anthropic.claude-3-5-sonnet-20241022-v2:0` | Modelo Bedrock |
-| `MAX_ATTACK_STEPS` | `10` | Máximo de pasos del agente atacante |
+| `ATTACKER_MAX_STEPS` | `10` | Máximo de pasos del agente atacante |
 | `MAX_TOKENS_PER_INVOKE` | `4096` | Máximo de tokens por invocación Bedrock |
-| `CLOUDTRAIL_POLLING_TIMEOUT_SECONDS` | `300` | Timeout de polling en modo live |
+| `CLOUDTRAIL_POLL_TIMEOUT_SECONDS` | `300` | Timeout de polling en modo live |
 | `REPLAY_DATASET_S3_PATH` | — | Ruta S3 del dataset de replay |
-| `BUDGET_ALERT_THRESHOLD_USD` | `50` | Umbral de alerta de costos en USD |
+| `BUDGET_ALERT_THRESHOLD_USD` | `10` | Umbral de alerta de costos en USD |
 | `BUDGET_ALERT_EMAIL` | — | Email para notificaciones de Budgets |
 | `ALLOWLIST_ARNS` | — | JSON array de ARNs permitidos |
 | `LAB_ACCOUNT_ID` | — | Account ID del laboratorio |
-| `LAB_REGION` | `us-east-1` | Región del laboratorio |
+| `AWS_DEFAULT_REGION` | `us-east-1` | Región del laboratorio |
 
 ---
 
@@ -1083,7 +1085,7 @@ La suite de tests se divide en dos capas complementarias:
 
 ### Property 3: Límite de pasos se respeta para cualquier configuración
 
-*Para cualquier* valor configurado de `MAX_ATTACK_STEPS` y cualquier secuencia de técnicas de ataque, el agente atacante no ejecuta más pasos que el límite configurado y retorna los resultados parciales acumulados hasta ese punto.
+*Para cualquier* valor configurado de `ATTACKER_MAX_STEPS` y cualquier secuencia de técnicas de ataque, el agente atacante no ejecuta más pasos que el límite configurado y retorna los resultados parciales acumulados hasta ese punto.
 
 **Validates: Requirements 2.6, 12.1**
 
@@ -1115,7 +1117,7 @@ La suite de tests se divide en dos capas complementarias:
 
 ### Property 7: Polling respeta el timeout configurado
 
-*Para cualquier* valor de `CLOUDTRAIL_POLLING_TIMEOUT_SECONDS` y cualquier escenario de polling en modo live, el sistema deja de hacer reintentos de Athena después de que el timeout expira y continúa el flujo con los eventos disponibles.
+*Para cualquier* valor de `CLOUDTRAIL_POLL_TIMEOUT_SECONDS` y cualquier escenario de polling en modo live, el sistema deja de hacer reintentos de Athena después de que el timeout expira y continúa el flujo con los eventos disponibles.
 
 **Validates: Requirements 3.5, 11.1, 11.3**
 
