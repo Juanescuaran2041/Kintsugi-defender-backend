@@ -100,7 +100,7 @@ Las tareas se reparten por **grupos con carriles paralelos**, no por días. G0 d
 ## G4 — Handlers y orquestación
 
 - [x] 4.1 `api_handler.py`: los nueve endpoints (status con `tecnicas`, D15), validación, 400/401/404/409/422 sin stack traces, token (D12), `StartExecution` → 202 — _R10_
-- [ ] 4.2 `task_handler.py`: un handler que despacha por `action`, guarda `task_token`, en `InitRun` reinicia kill switch y laboratorio (D8, D10, D16) — _R7.1, R10.2, R10.3_
+- [x] 4.2 `task_handler.py`: un handler que despacha por `action`, guarda `task_token`, en `InitRun` reinicia kill switch y laboratorio (D8, D10, D16) — _R7.1, R10.2, R10.3_
 - [ ] 4.3 Test del ciclo completo en memoria: handlers + fakes, de `POST /runs` al puntaje — _R10, R13.4_
 
 ## G5 — Replay, despliegue y extremo a extremo
