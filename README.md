@@ -74,8 +74,9 @@ El código sigue una arquitectura hexagonal: el dominio y los casos de uso no de
 | Parte | Estado |
 |---|---|
 | Base: dominio, puertos y fakes | ✅ Lista |
-| Casos de uso y adaptadores AWS | ⏳ Pendiente |
-| Infraestructura y despliegue | ⏳ Pendiente |
+| Casos de uso y adaptadores AWS | ✅ Lista |
+| Infraestructura y despliegue | ⏳ Pendiente (CDK) |
+| Documentación (API, scoring) | ✅ Lista |
 
 ## Desarrollo
 
@@ -91,6 +92,11 @@ python -m pytest tests/unit -q
 ## Seguridad
 
 El atacante solo actúa sobre recursos de una lista permitida, dentro de una cuenta de laboratorio, y hay un botón de parada de emergencia. No lo despliegues en una cuenta con recursos reales.
+
+## Documentación
+
+- `docs/api.md` — referencia de los 9 endpoints de la API
+- `docs/scoring-formula.md` — fórmula de puntuación D13 (cobertura 40 % + reducción 40 % + detección 20 %)
 
 ## Equipo
 

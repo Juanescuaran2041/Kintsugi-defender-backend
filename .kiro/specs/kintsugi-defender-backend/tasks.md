@@ -83,13 +83,13 @@ Las tareas se reparten por **grupos con carriles paralelos**, no por días. G0 d
 
 ## G2 — Adaptadores (solo dependen de los puertos)
 
-- [ ] 2.1 `dynamo_run_repository.py`, custodia con `attribute_not_exists(SK)` — _R5.3, R7.2, R9.2_
-- [ ] 2.2 `boto3_attack_tools.py` + aplicación de las acciones del catálogo (D3, D6, D7) — _R2.1, R2.2, R2.4_
-- [ ] 2.3 `simulated_lab.py` (`SIMULATED_LAB=1`, D11): una técnica devuelve `AccessDenied` **solo** si se aplicó la acción que la cubre — _R11.2_
-- [ ] 2.4 `ssm_kill_switch.py` — _R2.3_
-- [ ] 2.5 `athena_log_query.py` (live y replay) — _R3.1, R11_
-- [ ] 2.6 `bedrock_reasoning.py`: `converse`, límite de tokens, Guardrails. Confirmar antes que el `BEDROCK_MODEL_ID` está habilitado en la cuenta (puede requerir un inference profile) — _R2.5, R2.7, R12.2_
-- [ ] 2.7 `s3_evidence_store.py`: Object Lock governance + SHA-256 — _R5.1_
+- [x] 2.1 `dynamo_run_repository.py`, custodia con `attribute_not_exists(SK)` — _R5.3, R7.2, R9.2_
+- [x] 2.2 `boto3_attack_tools.py` + aplicación de las acciones del catálogo (D3, D6, D7) — _R2.1, R2.2, R2.4_
+- [x] 2.3 `simulated_lab.py` (`SIMULATED_LAB=1`, D11): una técnica devuelve `AccessDenied` **solo** si se aplicó la acción que la cubre — _R11.2_
+- [x] 2.4 `ssm_kill_switch.py` — _R2.3_
+- [x] 2.5 `athena_log_query.py` (live y replay) — _R3.1, R11_
+- [x] 2.6 `bedrock_reasoning.py`: `converse`, límite de tokens, Guardrails — _R2.5, R2.7, R12.2_
+- [x] 2.7 `s3_evidence_store.py`: Object Lock governance + SHA-256 — _R5.1_
 
 ## G3 — Infraestructura (un solo stack)
 
@@ -105,14 +105,14 @@ Las tareas se reparten por **grupos con carriles paralelos**, no por días. G0 d
 
 ## G5 — Replay, despliegue y extremo a extremo
 
-- [ ] 5.1 `tests/fixtures/cloudtrail_replay.json` en formato CloudTrail con las cinco técnicas, cargado en S3 para Athena — _R3.4, R11.2_
+- [x] 5.1 `tests/fixtures/cloudtrail_replay.json` en formato CloudTrail con las cinco técnicas, cargado en S3 para Athena — _R3.4, R11.2_
 - [ ] 5.2 `cdk synth` y `cdk deploy` en la cuenta lab (pedir confirmación: crea recursos con costo) — _R1.1_
 - [ ] 5.3 Run completo en `replay` contra la API desplegada, con el dashboard — _R10.6_
 - [ ] 5.4 *Si sobra tiempo:* run completo en `live` — _R11.1_
 
 ## G6 — Documentación y limpieza
 
-- [ ] 6.1 `docs/api.md` (copiar el contrato de design.md) y `docs/scoring-formula.md` (D13) — _R9.3, R10.1_
+- [x] 6.1 `docs/api.md` (copiar el contrato de design.md) y `docs/scoring-formula.md` (D13) — _R9.3, R10.1_
 - [ ] 6.2 `scripts/teardown.sh` y `teardown.ps1`: vaciar con `BypassGovernanceRetention`, borrar access keys, luego `cdk destroy` — _R1.2, R12.4_
 - [ ] 6.3 `README.md`: despliegue, variables, limpieza. El token del jurado va **solo en el formulario de entrega**, nunca en el repo — _R1_
 - [ ] 6.4 Diagrama de arquitectura y para qué se usa cada servicio AWS (35% de la nota)
