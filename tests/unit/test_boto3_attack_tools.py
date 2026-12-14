@@ -81,6 +81,8 @@ def _make_mock_session():
         })
     }
 
+    otros = {}  # events, cloudwatch
+
     # session.client returns the right mock based on service name
     def client_side_effect(service_name, **kwargs):
         if service_name == "sts":
@@ -91,7 +93,7 @@ def _make_mock_session():
             return s3_client
         if service_name == "secretsmanager":
             return secrets_client
-        raise ValueError(f"Servicio no mockado: {service_name}")
+        return otros.setdefault(service_name, MagicMock())
 
     session.client.side_effect = client_side_effect
     return session
@@ -165,12 +167,12 @@ def test_ejecutar_t1530_exito():
     assert "datos-senuelo.json" in resultado.recursos[0]
 
 
-def test_ejecutar_t1098_001_error_esperado():
-    """T1098.001 (AttachUserPolicy) retorna ERROR por AccessDenied esperado."""
+def test_ejecutar_t1098_001_bloqueada_por_el_boundary():
+    """T1098.001 (AttachUserPolicy): AccessDenied cuenta como bloqueada."""
     tools = _make_tools()
     resultado = tools.execute(TecnicaID.IAM_ESCALATION)
 
-    assert resultado.status == TecnicaStatus.ERROR
+    assert resultado.status == TecnicaStatus.BLOCKED
     assert "AccessDenied" in resultado.error_detail
 
 
@@ -191,9 +193,9 @@ def test_ejecutar_arn_no_permitido_lanza_excepcion():
 
 
 def test_aplicar_remediacion_revocar_clave():
-    """aplicar_remediacion con REVOCAR_CLAVE_FILTRADA llama update_access_key."""
+    """apply con REVOCAR_CLAVE_FILTRADA llama update_access_key."""
     tools = _make_tools()
-    tools.aplicar_remediacion(AccionRemediacion.REVOCAR_CLAVE_FILTRADA, "r1")
+    tools.apply(AccionRemediacion.REVOCAR_CLAVE_FILTRADA, "r1")
 
     # Verificar que se llamó a update_access_key en el cliente IAM
     iam_client = tools._session.client("iam")
@@ -204,9 +206,9 @@ def test_aplicar_remediacion_revocar_clave():
 
 
 def test_aplicar_remediacion_denegar_usuarios():
-    """aplicar_remediacion con DENEGAR_ENUMERACION_USUARIOS pone policy inline."""
+    """apply con DENEGAR_ENUMERACION_USUARIOS pone policy inline."""
     tools = _make_tools()
-    tools.aplicar_remediacion(AccionRemediacion.DENEGAR_ENUMERACION_USUARIOS, "r1")
+    tools.apply(AccionRemediacion.DENEGAR_ENUMERACION_USUARIOS, "r1")
 
     iam_client = tools._session.client("iam")
     assert iam_client.put_user_policy.called
@@ -216,21 +218,21 @@ def test_aplicar_remediacion_denegar_usuarios():
 
 
 def test_aplicar_remediacion_denegar_buckets():
-    """aplicar_remediacion con DENEGAR_LISTADO_BUCKETS pone policy inline."""
+    """apply con DENEGAR_LISTADO_BUCKETS pone policy inline."""
     tools = _make_tools()
-    tools.aplicar_remediacion(AccionRemediacion.DENEGAR_LISTADO_BUCKETS, "r1")
+    tools.apply(AccionRemediacion.DENEGAR_LISTADO_BUCKETS, "r1")
 
     iam_client = tools._session.client("iam")
     assert iam_client.put_user_policy.called
     call_kwargs = iam_client.put_user_policy.call_args.kwargs
     assert call_kwargs["PolicyName"] == "KintsugiDenyListBuckets"
-    assert "s3:ListBuckets" in call_kwargs["PolicyDocument"]
+    assert "s3:ListAllMyBuckets" in call_kwargs["PolicyDocument"]
 
 
 def test_aplicar_remediacion_denegar_lectura_senuelo():
-    """aplicar_remediacion con DENEGAR_LECTURA_SENUELO pone policy inline."""
+    """apply con DENEGAR_LECTURA_SENUELO pone policy inline."""
     tools = _make_tools()
-    tools.aplicar_remediacion(AccionRemediacion.DENEGAR_LECTURA_SENUELO, "r1")
+    tools.apply(AccionRemediacion.DENEGAR_LECTURA_SENUELO, "r1")
 
     iam_client = tools._session.client("iam")
     assert iam_client.put_user_policy.called
@@ -240,10 +242,34 @@ def test_aplicar_remediacion_denegar_lectura_senuelo():
 
 
 def test_aplicar_remediacion_alarmas():
-    """aplicar_remediacion con alarmas no lanza excepción."""
+    """apply con alarmas no lanza excepción."""
     tools = _make_tools()
-    tools.aplicar_remediacion(AccionRemediacion.ALARMA_CLAVE_FILTRADA, "r1")
-    tools.aplicar_remediacion(AccionRemediacion.ALARMA_ESCALADA, "r1")
+    tools.apply(AccionRemediacion.ALARMA_CLAVE_FILTRADA, "r1")
+    tools.apply(AccionRemediacion.ALARMA_ESCALADA, "r1")
+
+
+def test_la_remediacion_usa_el_rol_propio_no_la_clave_filtrada():
+    tools = _make_tools()
+    tools.apply(AccionRemediacion.DENEGAR_ENUMERACION_USUARIOS, "r1")
+
+    for llamada in tools._session.client.call_args_list:
+        assert "aws_access_key_id" not in llamada.kwargs
+
+
+def test_reset_reactiva_la_clave_revocada():
+    tools = _make_tools()
+    iam = tools._session.client("iam")
+    iam.list_access_keys.return_value = {
+        "AccessKeyMetadata": [{"AccessKeyId": "AKIAEXAMPLE", "Status": "Inactive"}]
+    }
+    iam.list_user_policies.return_value = {"PolicyNames": ["KintsugiDenyReadDecoy", "base"]}
+
+    tools.reset()
+
+    assert iam.update_access_key.call_args.kwargs["Status"] == "Active"
+    iam.delete_user_policy.assert_called_once_with(
+        UserName="kintsugi-decoy", PolicyName="KintsugiDenyReadDecoy"
+    )
 
 
 def test_reset_no_lanza_excepcion():
