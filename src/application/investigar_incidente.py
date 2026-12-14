@@ -111,7 +111,8 @@ class InvestigarIncidente:
         hipotesis = self._generar_hipotesis(run_id, hallazgos, timeline, iocs)
 
         # 7. Generar veredicto (LLM con fallback calculado).
-        veredicto = self._generar_veredicto(run_id, hallazgos, hipotesis, iocs)
+        fallidos = {str(e.get("eventID", "")) for e in resultado.eventos if e.get("errorCode") or e.get("errorcode")}
+        veredicto = self._generar_veredicto(run_id, hallazgos, hipotesis, iocs, fallidos)
 
         # 8. Actualizar el run.
         run.veredicto = veredicto
@@ -284,6 +285,7 @@ class InvestigarIncidente:
         hallazgos: list[Hallazgo],
         hipotesis: list[Hipotesis],
         iocs: dict[str, list[str]],
+        fallidos: set[str],
     ) -> Veredicto | None:
         tecnicas_detectadas = sorted({h.tecnica_mitre for h in hallazgos if h.tecnica_mitre != "desconocida"})
         evento_ids = [h.event_id for h in hallazgos]
@@ -319,6 +321,19 @@ class InvestigarIncidente:
         except Exception:
             logger.exception("LLM falló generando veredicto")
             # Veredicto calculado desde los hallazgos.
+            # Una lectura de datos o de usuarios que AWS no rechazó es un compromiso.
+            logrados = [
+                h for h in hallazgos
+                if h.event_id not in fallidos and h.tecnica_mitre not in ("desconocida", "T1078.004")
+            ]
+            if logrados:
+                return Veredicto(
+                    resultado=VeredictoResultado.COMPROMISO_CONFIRMADO,
+                    severidad="alto",
+                    resumen=f"{len(logrados)} acciones del atacante terminaron sin error en los registros.",
+                    tecnicas=sorted({h.tecnica_mitre for h in logrados}),
+                    evidencia_event_ids=[h.event_id for h in logrados],
+                )
             if tecnicas_detectadas:
                 return Veredicto(
                     resultado=VeredictoResultado.INTENTO_BLOQUEADO,

@@ -12,6 +12,7 @@ class Config:
     lab_account_id: str
     allowlist_arns: tuple[str, ...]
     bedrock_model_id: str
+    bedrock_region: str
     guardrail_id: str
     attacker_max_steps: int
     defender_max_steps: int
@@ -43,6 +44,7 @@ class Config:
             lab_account_id=get("LAB_ACCOUNT_ID", ""),
             allowlist_arns=tuple(json.loads(get("ALLOWLIST_ARNS", "[]"))),
             bedrock_model_id=get("BEDROCK_MODEL_ID", "us.anthropic.claude-haiku-4-5-20251001-v1:0"),
+            bedrock_region=get("BEDROCK_REGION") or get("AWS_DEFAULT_REGION", "us-east-1"),
             guardrail_id=get("GUARDRAIL_ID", ""),
             attacker_max_steps=int(get("ATTACKER_MAX_STEPS", "10")),
             defender_max_steps=int(get("DEFENDER_MAX_STEPS", "20")),

@@ -34,7 +34,7 @@ class BedrockReasoning(ReasoningEngine):
 
     def __init__(self, config: Config, client: Any | None = None) -> None:
         self._config = config
-        self._client = client or boto3.client("bedrock-runtime", region_name=config.region)
+        self._client = client or boto3.client("bedrock-runtime", region_name=config.bedrock_region)
 
     def invoke(self, system_prompt: str, user_message: str, max_tokens: int) -> str:
         """Invoca el modelo y retorna el texto de la respuesta.

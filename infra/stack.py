@@ -26,6 +26,8 @@ from constructs import Construct
 
 RAIZ = Path(__file__).resolve().parents[1]
 MODELO = "us.anthropic.claude-haiku-4-5-20251001-v1:0"
+# En cuentas nuevas la cuota de Bedrock puede ser 0 en una región y no en otra.
+REGION_MODELO = "us-west-2"
 USUARIO_SENUELO = "kintsugi-decoy"
 OBJETO_SENUELO = "datos-senuelo.json"
 # Deben coincidir con TECNICA_TARGET_ARN de los adaptadores de ataque.
@@ -93,6 +95,7 @@ class KintsugiStack(Stack):
             "LAB_ACCOUNT_ID": self.account,
             "ALLOWLIST_ARNS": json.dumps(ALLOWLIST),
             "BEDROCK_MODEL_ID": MODELO,
+            "BEDROCK_REGION": REGION_MODELO,
             "REPLAY_DATASET_S3_PATH": f"s3://{datos.bucket_name}/replay",
             "RUNS_TABLE": tabla.table_name,
             "EVIDENCE_BUCKET": evidencia.bucket_name,
@@ -255,7 +258,7 @@ class KintsugiStack(Stack):
         arn = f"arn:aws:%s:{self.region}:{self.account}:%s"
         # El inference profile us.* enruta a varias regiones (D17).
         permitir(["bedrock:InvokeModel"], [
-            f"arn:aws:bedrock:{self.region}:{self.account}:inference-profile/{MODELO}",
+            f"arn:aws:bedrock:{REGION_MODELO}:{self.account}:inference-profile/{MODELO}",
             f"arn:aws:bedrock:us-*::foundation-model/{MODELO.removeprefix('us.')}",
         ])
         permitir(
