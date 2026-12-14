@@ -84,7 +84,7 @@ flowchart TB
 
 El código sigue una arquitectura hexagonal: el dominio y los casos de uso no dependen de AWS.
 
-**Si Bedrock no responde**, el ciclo no se detiene: el atacante sigue el orden del catálogo, el veredicto se calcula con los registros y las recomendaciones salen del catálogo. La consola marca esos pasos. En la cuenta de la demo Bedrock está pendiente de activación, así que hoy corre así.
+**Si Bedrock no responde**, el ciclo no se detiene: el atacante sigue el orden del catálogo, el veredicto se calcula con los registros y las recomendaciones salen del catálogo. La consola marca esos pasos. En la cuenta de la demo Bedrock aún no tiene acceso ni cuota, así que hoy corre así.
 
 ## Estado
 
@@ -116,7 +116,7 @@ npx aws-cdk@2 bootstrap
 npx aws-cdk@2 deploy -c web_dist=..\Kintsugi-defender-frontend\dist
 ```
 
-Sin `web_dist` no se publica el dashboard (y se borra si ya estaba). Otros contextos: `-c simulated_lab=1` (no toca IAM real) y `-c budget_email=<correo>`. Para usar Claude en Bedrock hay que enviar antes el formulario de casos de uso de Anthropic en la consola.
+Sin `web_dist` no se publica el dashboard (y se borra si ya estaba). Otros contextos: `-c simulated_lab=1` (no toca IAM real) y `-c budget_email=<correo>`. Para usar Claude en Bedrock hay que enviar antes el formulario de casos de uso de Anthropic en la consola y tener cuota de tokens en la región del modelo (`us-west-2`).
 
 El token de operador se lee con:
 
@@ -124,7 +124,12 @@ El token de operador se lee con:
 aws secretsmanager get-secret-value --secret-id kintsugi/operator-token --query SecretString --output text
 ```
 
-Para borrar todo: `python scripts/teardown.py`.
+Para borrar todo (sin probar todavía), primero apunta a la cuenta correcta:
+
+```powershell
+$env:AWS_PROFILE = "<perfil de la cuenta de laboratorio>"
+python scripts/teardown.py
+```
 
 ## Seguridad
 
