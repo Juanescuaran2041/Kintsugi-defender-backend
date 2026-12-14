@@ -23,6 +23,7 @@ Las tareas se reparten por **grupos con carriles paralelos**, no por días. G0 d
 | G4 | Handlers y orquestación | G1 (G2, G3 para desplegar) | Frontend |
 | G5 | Replay, deploy y e2e | G4 | — |
 | G6 | Docs y teardown | contrato de design.md | cualquiera |
+| G8 | Asistente y consultas de CLI web | G0, G4 | Frontend F7 |
 
 **Reparto sugerido (3 personas):** A: G0 → G1 → G4. B: G2 → G5. C: G3 → G6. El dashboard es un carril aparte (ver su `tasks.md`).
 
@@ -119,6 +120,14 @@ Las tareas se reparten por **grupos con carriles paralelos**, no por días. G0 d
 - [ ] 6.5 Video **de máximo 5 min** (apuntar a 4:30; pasarse descalifica): problema e impacto, arquitectura AWS, demo en vivo, qué tiene de nuevo
 - [ ] 6.6 Entregar: repo público, enlace de la demo, video, integrantes que contribuyeron
 
+## G8 — Asistente y consultas de CLI web
+
+- [ ] 8.1 Escribir primero las pruebas de run inexistente y aislamiento con `FakeRunRepository` y un motor espía. Definir el puerto `ChatEngine`. _R13, R14.1–R14.3_
+- [ ] 8.2 Implementar `construir_contexto` y `ConsultarAsistente`. Probar cero frente a nulo, filtrado de secretos y ausencia de escrituras. _R14.2–R14.4_
+- [ ] 8.3 Implementar `BedrockChat` con cliente compartido, límites y respaldo. Probar texto con llaves, respuesta vacía, timeout y fallo del proveedor sin AWS. _R14.3–R14.5_
+- [ ] 8.4 Conectar `ApiHandler` y `lambdas.py`. Probar 200, 400, 401, 404 y 503, y que las cuatro lecturas de la CLI no llamen al modelo. _R14, R15_
+- [ ] 8.5 Registrar la ruta y los permisos mínimos en CDK. Verificar la plantilla, actualizar `docs/api.md` y ejecutar la suite unitaria. _R13, R14, R15_
+
 ## Opcionales
 
 - [ ]* 7.1 Property tests con Hypothesis (Properties 1–19 de design.md) — _design: Testing Strategy_
@@ -142,7 +151,11 @@ Las tareas se reparten por **grupos con carriles paralelos**, no por días. G0 d
     { "id": 7, "tasks": ["5.2"] },
     { "id": 8, "tasks": ["5.3", "6.3", "6.4"] },
     { "id": 9, "tasks": ["5.4", "6.5", "7.1", "7.2", "7.3"] },
-    { "id": 10, "tasks": ["6.6"] }
+    { "id": 10, "tasks": ["6.6"] },
+    { "id": 11, "tasks": ["8.1"] },
+    { "id": 12, "tasks": ["8.2", "8.3"] },
+    { "id": 13, "tasks": ["8.4"] },
+    { "id": 14, "tasks": ["8.5"] }
   ]
 }
 ```

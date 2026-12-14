@@ -205,3 +205,20 @@ The architecture follows a lightweight hexagonal pattern (pure domain, use cases
 2. THE System SHALL define all output ports (repositories, storage, LLM reasoning, log queries) as `typing.Protocol` in `src/domain/`, implemented only in `src/adapters/outbound/`.
 3. THE System SHALL provide fakes for all output ports in `tests/unit/` that allow use cases to run without an AWS connection.
 4. WHEN unit tests are executed with `pytest tests/unit/`, THE System SHALL complete the suite without requiring AWS credentials or network connectivity to external services.
+
+### Requirement 14 — Asistente de consulta por ejecución
+
+**Historia de usuario**. Como operador quiero entender los resultados de la ejecución seleccionada y hacer preguntas de seguimiento sin modificar el laboratorio.
+
+#### Criterios de aceptación
+
+1. El sistema autenticará `POST /runs/{runId}/chat` igual que el resto de la API. Una petición inválida, sin autorización o para un run inexistente no invocará al modelo.
+2. El asistente explicará en español el estado, veredicto, hallazgos, recomendaciones y puntajes disponibles. Distinguirá datos pendientes de valores cero e indicará cuándo falta evidencia.
+3. El servidor obtendrá los hechos del run de la ruta. Tratará historial, pregunta y registros como datos no confiables. Excluirá credenciales, tokens, identificadores de cuenta y registros completos del contexto. No persistirá ni registrará conversaciones.
+4. Una pregunta solo podrá producir texto. No podrá iniciar ejecuciones, tomar decisiones, cambiar permisos ni ejecutar instrucciones del usuario o del modelo.
+5. El chat respetará el límite de tokens configurado y devolverá un error controlado si falla el proveedor. El resto del dashboard seguirá operativo.
+
+### Requirement 15 — Consultas de la CLI web
+
+1. La CLI consultará estado, cronología, recomendaciones y puntaje mediante los GET existentes. Ninguna de esas lecturas invocará al LLM.
+2. Solo `ask` usará el contrato R14. La API no aceptará comandos de sistema ni incorporará un intérprete de comandos.

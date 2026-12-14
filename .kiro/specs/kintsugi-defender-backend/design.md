@@ -1225,3 +1225,34 @@ La suite de tests se divide en dos capas complementarias:
 *Para cualquier* archivo Python en `src/domain/` o `src/application/`, el árbol de importaciones del módulo no contiene ninguna referencia directa a `boto3` o `botocore`.
 
 **Validates: Requirements 13.1**
+
+## Asistente y CLI web · R14–R15
+
+### Contrato compartido con el dashboard
+
+`POST /runs/{runId}/chat` con el token de operador de la API. El cuerpo solo admite `message` y, opcionalmente, `history`.
+
+```json
+{"message":"¿Qué cambió en el puntaje?","history":[{"role":"user","content":"¿Terminó?"},{"role":"assistant","content":"Sí."}]}
+```
+
+Respuesta 200 de ejemplo para una ejecución sin puntaje publicado.
+
+```json
+{"answer":"Todavía no hay un puntaje disponible para esta ejecución."}
+```
+
+Cada pregunta contiene de 1 a 1000 caracteres tras recortar espacios. El historial admite hasta tres pares completos en orden `user`, `assistant`, con hasta 1000 y 2000 caracteres respectivamente. Se rechazan roles adicionales, contenido vacío y campos desconocidos. Errores con el formato de la API existente, 400 por entrada inválida, 401 por token inválido, 404 por ejecución inexistente y 503 por modelo no disponible o respuesta inválida.
+
+### Responsabilidades
+
+- `ApiHandler` autentica, valida el contrato y traduce errores. `lambdas.py` inyecta el caso de uso y registra sus dependencias. Añadir la ruta POST en `infra/stack.py`.
+- `ConsultarAsistente.ejecutar(run_id, pregunta, historial=())` coordina la lectura y una consulta al puerto `ChatEngine.responder(contexto, pregunta, historial) -> str`. Si `get_run` devuelve `None`, lanza `RunNotFoundError` antes de consultar el modelo. El caso de uso desconoce HTTP, boto3 y Step Functions.
+- `construir_contexto` es una función pura de aplicación. Selecciona estado, puntajes, resultado y severidad del veredicto, técnicas y confirmación de hallazgos, tipos y estados de recomendaciones. Obtener las listas con `list_hallazgos` y `list_recomendaciones` del mismo run. Resumir por conteos y conservar los nulos. Nunca serializar el Run completo, que contiene `task_token`.
+- `BedrockChat` implementa el puerto conversacional con `converse`. Compartir la construcción del cliente de `_llm` y el respaldo configurado sin pasar por la extracción JSON de `BedrockReasoning.invoke`. Mantener las instrucciones del sistema separadas y fijas. Limitar la salida a 2000 caracteres y al presupuesto de tokens. No dar al modelo herramientas ni acceso al repositorio.
+- Conceder a la Lambda API solo los permisos adicionales para el modelo de D17 y la lectura del secreto de respaldo si se usa. Filtrar datos sensibles antes de enviar mensajes y advertir sobre el proveedor externo. Acotar esperas y reintentos al presupuesto HTTP de la API (Lambda de 29 s). No heredar esperas del flujo de tareas que lo excedan.
+- La CLI resuelve `help` localmente y reutiliza los GET de `status`, `timeline`, `recommendations` y `score`. El único POST nuevo es el de chat.
+
+### Pruebas de aislamiento
+
+Con dos runs de puntajes diferentes, el motor falso recibe solo datos del run solicitado. Un token señuelo nunca aparece en el contexto. Una petición de aprobar una corrección deja el repositorio intacto. Probar también ausencia de puntaje, historial inválido y fallo del modelo sin AWS.
