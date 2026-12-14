@@ -161,7 +161,8 @@ def test_recomendacion_tipo_invalido_es_rechazada():
     result = use_case.ejecutar("r1")
 
     assert len(result.recomendaciones) == 1
-    assert result.recomendaciones[0].tipo == TipoRecomendacion.POLITICA_IAM
+    # El tipo sale del catálogo, no del modelo.
+    assert result.recomendaciones[0].tipo == TipoRecomendacion.ALARMA
 
 
 def test_recomendacion_accion_invalida_es_rechazada():
@@ -214,7 +215,7 @@ def test_maximo_5_recomendaciones():
     """El LLM puede devolver más de 5, pero solo se toman las primeras 5."""
     repo = _make_repo(_make_run())
     recs = []
-    for i in range(7):
+    for i, accion in enumerate([a.value for a in AccionRemediacion] * 2):
         recs.append({
             "tipo": "alarma",
             "descripcion": f"Rec {i}",
@@ -222,7 +223,7 @@ def test_maximo_5_recomendaciones():
             "evidencia_event_ids": [],
             "cambio_concreto": "{}",
             "nivel_riesgo": "medio",
-            "accion": "alarma_escalada",
+            "accion": accion,
         })
     respuesta = _recomendaciones_json(recs)
     llm = _make_llm(respuesta)
@@ -230,7 +231,9 @@ def test_maximo_5_recomendaciones():
 
     result = use_case.ejecutar("r1")
 
+    assert len({r.accion for r in result.recomendaciones}) == 5
     assert len(result.recomendaciones) == 5
+    assert not any(r.descripcion.startswith("Rec ") for r in result.recomendaciones)
 
 
 def test_veredicto_se_incluye_en_llamada():
