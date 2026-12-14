@@ -74,7 +74,9 @@ class BedrockReasoning(ReasoningEngine):
         texto = self._extraer_texto(respuesta)
         if respuesta.get("stopReason") == "max_tokens":
             logger.warning("Bedrock alcanzó el límite de tokens; se retorna contenido parcial")
-        return texto
+        # Todos los llamadores esperan JSON y el modelo a veces lo envuelve en ``` o texto.
+        inicio, fin = texto.find("{"), texto.rfind("}")
+        return texto[inicio : fin + 1] if 0 <= inicio < fin else texto
 
     @staticmethod
     def _extraer_texto(respuesta: dict[str, Any]) -> str:

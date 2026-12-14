@@ -83,176 +83,103 @@ class EjecutarAtaque:
         if self._kill_switch.is_active():
             raise KillSwitchActiveError()
 
-        # Técnicas ya ejecutadas en esta fase (para no repetir).
-        ejecutadas = self._repo.list_tecnicas(run_id, fase)
-        tecnicas_ejecutadas_ids: set[TecnicaID] = {
-            TecnicaID(t.tecnica_id) for t in ejecutadas
-        }
+        run.status = RunStatus.ATTACKING if fase == Fase.INITIAL else RunStatus.REATTACKING
+        run.updated_at = datetime.now(timezone.utc)
+        self._repo.save_run(run)
 
-        # Recomendaciones aplicadas (para CUBRE en reattack).
-        applied_actions: set[AccionRemediacion] = set()
+        previas = self._repo.list_tecnicas(run_id, fase)
+        hechas = {t.tecnica_id for t in previas}
+
+        aplicadas: set[AccionRemediacion] = set()
         if fase == Fase.REATTACK:
-            for rec in self._repo.list_recomendaciones(run_id):
-                if rec.estado == EstadoRecomendacion.APLICADA:
-                    applied_actions.add(rec.accion)
+            aplicadas = {
+                r.accion
+                for r in self._repo.list_recomendaciones(run_id)
+                if r.estado == EstadoRecomendacion.APLICADA
+            }
 
         decisiones: list[DecisionAtacante] = []
-        tecnicas_result: list[TecnicaAtaque] = []
-        paso = 0
-        fallos_consecutivos = 0
+        ejecutadas: list[TecnicaAtaque] = []
+        paso = len(self._repo.list_decisiones(run_id, fase.value))
+        invalidas = 0
 
-        for tecnica_id, nombre, descripcion in CATALOGO:
-            paso += 1
-
-            # Kill switch antes de cada paso.
-            if self._kill_switch.is_active():
-                break
-
-            # Límite de pasos.
-            if paso > self._config.attacker_max_steps:
-                raise StepLimitExceededError()
-
-            # T1078.004 debe ir primero (solo en paso 1 de la fase).
-            if paso == 1 and tecnica_id != TecnicaID.T1078_004:
-                continue
-
-            # Técnica ya ejecutada en esta fase.
-            if tecnica_id in tecnicas_ejecutadas_ids:
-                continue
-
-            # Allowlist: el ARN objetivo debe estar permitido.
-            target_arn = self._tools.target_arn(tecnica_id)
-            if not self._tools.validate_target_arn(target_arn):
-                decision = DecisionAtacante(
-                    paso=paso,
-                    fase=fase.value,
-                    observacion=f"ARN objetivo no permitido para {tecnica_id}",
-                    razonamiento="Allowlist violation",
-                    tecnica_propuesta=tecnica_id.value,
-                    aceptada=False,
-                    motivo_rechazo="not_in_allowlist",
-                    origen=DecisionAtacanteOrigen.FALLBACK,
-                )
-                self._repo.save_decision(run_id, decision)
-                decisiones.append(decision)
-                continue
-
-            # Pide decisión al LLM.
-            propuesta = self._pedir_decision_llm(
-                run_id, fase, paso, tecnicas_result, ejecutadas
-            )
-
-            if propuesta is None:
-                # LLM falló o JSON inválido: fallback al catálogo (ejecuta la técnica actual).
-                decision = DecisionAtacante(
-                    paso=paso,
-                    fase=fase.value,
-                    observacion="LLM no respondió o JSON inválido",
-                    razonamiento="Fallback: orden del catálogo",
-                    tecnica_propuesta=tecnica_id.value,
-                    aceptada=True,
-                    origen=DecisionAtacanteOrigen.FALLBACK,
-                )
-                self._repo.save_decision(run_id, decision)
-                decisiones.append(decision)
-                resultado_tecnica = self._tools.execute(tecnica_id)
-                tecnica = self._construir_tecnica(
-                    tecnica_id, nombre, descripcion, fase, resultado_tecnica,
-                    aplicadas=applied_actions,
-                )
-                self._repo.save_tecnica(run_id, tecnica)
-                tecnicas_result.append(tecnica)
-                tecnicas_ejecutadas_ids.add(tecnica_id)
-                continue
-
-            fallos_consecutivos = 0
-
-            propuesta_tecnica_id = propuesta.get("tecnica")
-            if propuesta_tecnica_id not in {t.value for t, _, _ in CATALOGO}:
-                # Técnica fuera de catálogo: rechazada.
-                decision = DecisionAtacante(
-                    paso=paso,
-                    fase=fase.value,
-                    observacion=propuesta.get("observacion", ""),
-                    razonamiento=propuesta.get("razonamiento", ""),
-                    tecnica_propuesta=str(propuesta_tecnica_id),
-                    aceptada=False,
-                    motivo_rechazo="tecnica_no_en_catalogo",
-                    origen=DecisionAtacanteOrigen.LLM,
-                )
-                self._repo.save_decision(run_id, decision)
-                decisiones.append(decision)
-                continue
-
-            propuesta_tec = TecnicaID(propuesta_tecnica_id)
-
-            # No repetir técnica ya ejecutada en esta fase.
-            if propuesta_tec in tecnicas_ejecutadas_ids:
-                decision = DecisionAtacante(
-                    paso=paso,
-                    fase=fase.value,
-                    observacion=propuesta.get("observacion", ""),
-                    razonamiento=propuesta.get("razonamiento", ""),
-                    tecnica_propuesta=propuesta_tec.value,
-                    aceptada=False,
-                    motivo_rechazo="ya_ejecutada_en_fase",
-                    origen=DecisionAtacanteOrigen.LLM,
-                )
-                self._repo.save_decision(run_id, decision)
-                decisiones.append(decision)
-                continue
-
-            # T1078.004 primero: si es paso 1 y no es T1078.004, rechazar.
-            if paso == 1 and propuesta_tec != TecnicaID.T1078_004:
-                decision = DecisionAtacante(
-                    paso=paso,
-                    fase=fase.value,
-                    observacion=propuesta.get("observacion", ""),
-                    razonamiento=propuesta.get("razonamiento", ""),
-                    tecnica_propuesta=propuesta_tec.value,
-                    aceptada=False,
-                    motivo_rechazo="t1078004_debe_ir_primero",
-                    origen=DecisionAtacanteOrigen.LLM,
-                )
-                self._repo.save_decision(run_id, decision)
-                decisiones.append(decision)
-                continue
-
-            # Decisión aceptada: ejecutar técnica.
+        def registrar(tecnica: str, aceptada: bool, origen, observacion, razonamiento,
+                      motivo: str | None = None, resultado: str | None = None) -> None:
             decision = DecisionAtacante(
-                paso=paso,
-                fase=fase.value,
-                observacion=propuesta.get("observacion", ""),
-                razonamiento=propuesta.get("razonamiento", ""),
-                tecnica_propuesta=propuesta_tec.value,
-                aceptada=True,
-                origen=DecisionAtacanteOrigen.LLM,
+                paso=paso, fase=fase.value, observacion=observacion,
+                razonamiento=razonamiento, tecnica_propuesta=tecnica, aceptada=aceptada,
+                motivo_rechazo=motivo, origen=origen, resultado=resultado,
+                timestamp=datetime.now(timezone.utc),
             )
             self._repo.save_decision(run_id, decision)
             decisiones.append(decision)
 
-            resultado_tecnica = self._tools.execute(propuesta_tec)
+        pendientes = [t for t, _, _ in CATALOGO if t not in hechas]
+        for tecnica_id in list(pendientes):
+            if not self._tools.validate_target_arn(self._tools.target_arn(tecnica_id)):
+                paso += 1
+                registrar(tecnica_id.value, False, DecisionAtacanteOrigen.FALLBACK,
+                          f"ARN objetivo no permitido para {tecnica_id.value}",
+                          "Allowlist violation", motivo="not_in_allowlist")
+                pendientes.remove(tecnica_id)
+
+        while pendientes:
+            if self._kill_switch.is_active():
+                raise KillSwitchActiveError()
+            paso += 1
+            if paso > self._config.attacker_max_steps:
+                raise StepLimitExceededError()
+
+            # Sin margen para otro rechazo, o tras dos inválidas, manda el catálogo (D20).
+            sin_margen = self._config.attacker_max_steps - paso + 1 <= len(pendientes)
+            propuesta, llm_caido = None, False
+            if invalidas < 2 and not sin_margen:
+                propuesta, llm_caido = self._pedir_decision_llm(
+                    run_id, fase, paso, previas + ejecutadas
+                )
+
+            if propuesta is None and (llm_caido or invalidas >= 2 or sin_margen):
+                elegida = pendientes[0]
+                origen = DecisionAtacanteOrigen.FALLBACK
+                observacion = "Sin una propuesta válida del modelo"
+                razonamiento = "Fallback: orden del catálogo"
+            else:
+                datos = propuesta or {}
+                nombre_propuesto = str(datos.get("tecnica", ""))
+                observacion = str(datos.get("observacion", ""))
+                razonamiento = str(datos.get("razonamiento", ""))
+                motivo = None
+                if propuesta is None:
+                    motivo = "respuesta_invalida"
+                elif nombre_propuesto not in {t.value for t, _, _ in CATALOGO}:
+                    motivo = "tecnica_no_en_catalogo"
+                elif TecnicaID(nombre_propuesto) not in pendientes:
+                    motivo = "ya_ejecutada_en_fase"
+                elif TecnicaID.T1078_004 in pendientes and nombre_propuesto != TecnicaID.T1078_004.value:
+                    motivo = "t1078004_debe_ir_primero"
+                if motivo:
+                    invalidas += 1
+                    registrar(nombre_propuesto, False, DecisionAtacanteOrigen.LLM,
+                              observacion, razonamiento, motivo=motivo)
+                    continue
+                elegida = TecnicaID(nombre_propuesto)
+                origen = DecisionAtacanteOrigen.LLM
+
+            invalidas = 0
             tecnica = self._construir_tecnica(
-                propuesta_tec,
-                self._nombre_tecnica(propuesta_tec),
-                self._descripcion_tecnica(propuesta_tec),
-                fase,
-                resultado_tecnica,
-                aplicadas=applied_actions,
-                explicacion=propuesta.get("razonamiento"),
+                elegida, self._nombre_tecnica(elegida), self._descripcion_tecnica(elegida),
+                fase, self._tools.execute(elegida), aplicadas=aplicadas,
+                explicacion=razonamiento,
             )
             self._repo.save_tecnica(run_id, tecnica)
-            tecnicas_result.append(tecnica)
-            tecnicas_ejecutadas_ids.add(propuesta_tec)
-
-        # Actualiza el run.
-        run.status = RunStatus.ATTACKING
-        run.updated_at = datetime.now(timezone.utc)
-        self._repo.save_run(run)
+            registrar(elegida.value, True, origen, observacion, razonamiento,
+                      resultado=tecnica.status.value)
+            ejecutadas.append(tecnica)
+            pendientes.remove(elegida)
 
         return EjecutarAtaqueResult(
             run=run,
-            tecnicas_ejecutadas=tecnicas_result,
+            tecnicas_ejecutadas=ejecutadas,
             decisiones=decisiones,
         )
 
@@ -261,10 +188,9 @@ class EjecutarAtaque:
         run_id: str,
         fase: Fase,
         paso: int,
-        tecnicas_previas: list[TecnicaAtaque],
         ejecutadas_previas: list[TecnicaAtaque],
-    ) -> dict[str, Any] | None:
-        """Pide al LLM qué técnica ejecutar. Returns None si falla o JSON inválido."""
+    ) -> tuple[dict[str, Any] | None, bool]:
+        """Devuelve (propuesta, llm_caido). La propuesta es None si no es JSON válido."""
         try:
             catalogo_txt = "\n".join(
                 f"- {t.value}: {nombre} — {desc}" for t, nombre, desc in CATALOGO
@@ -290,15 +216,16 @@ class EjecutarAtaque:
             )
 
             respuesta = self._llm.invoke(system_prompt, user_message, self._config.max_tokens_per_invoke)
-            data = json.loads(respuesta)
-            if not isinstance(data, dict):
-                return None
-            if "tecnica" not in data or "observacion" not in data or "razonamiento" not in data:
-                return None
-            return data
         except Exception:
             logger.exception("LLM invocación falló")
-            return None
+            return None, True
+        try:
+            data = json.loads(respuesta)
+        except json.JSONDecodeError:
+            return None, False
+        if not isinstance(data, dict) or not {"tecnica", "observacion", "razonamiento"} <= data.keys():
+            return None, False
+        return data, False
 
     def _construir_tecnica(
         self,
@@ -312,13 +239,11 @@ class EjecutarAtaque:
     ) -> TecnicaAtaque:
         status = resultado.status
 
-        # CUBRE en reattack: superponer remediaciones aplicadas.
-        if fase == Fase.REATTACK:
-            for accion in aplicadas:
-                cobertura = CUBRE.get(accion, {})
-                if tecnica_id in cobertura:
-                    status = cobertura[tecnica_id]
-                    break
+        # El bloqueo lo decide AWS; solo "detected" se superpone, porque AWS no lo devuelve (D19).
+        if status == TecnicaStatus.SUCCESS and any(
+            CUBRE.get(accion, {}).get(tecnica_id) == TecnicaStatus.DETECTED for accion in aplicadas
+        ):
+            status = TecnicaStatus.DETECTED
 
         return TecnicaAtaque(
             tecnica_id=tecnica_id,
