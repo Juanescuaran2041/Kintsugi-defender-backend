@@ -84,7 +84,7 @@ flowchart TB
 
 El código sigue una arquitectura hexagonal: el dominio y los casos de uso no dependen de AWS.
 
-**Si Bedrock no responde**, el ciclo no se detiene: el atacante sigue el orden del catálogo, el veredicto se calcula con los registros y las recomendaciones salen del catálogo. La consola marca esos pasos. En la cuenta de la demo Bedrock aún no tiene acceso ni cuota, así que hoy corre así.
+**Si Bedrock no responde**, el ciclo no se detiene: el atacante sigue el orden del catálogo, el veredicto se calcula con los registros y las recomendaciones salen del catálogo. La consola marca esos pasos. La cuenta de la demo es nueva y AWS aún la está verificando, así que hoy el razonamiento lo hace el modelo de respaldo (`gpt-oss-120b` en Groq); Bedrock se intenta primero en cada llamada.
 
 ## Estado
 

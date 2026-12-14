@@ -69,11 +69,15 @@ class ConRespaldo:
         mensajes += [{"role": m["role"], "content": m["content"][0]["text"]} for m in kwargs["messages"]]
         for mensaje in mensajes:
             mensaje["content"] = _CUENTA.sub("000000000000", mensaje["content"])
-        salida = llamar(cfg, "/chat/completions", {
+        cuerpo = {
             "model": cfg["model"],
             "messages": mensajes,
             "max_tokens": kwargs["inferenceConfig"]["maxTokens"],
-        })
+        }
+        # Sin esto el razonamiento de gpt-oss se come el límite de tokens.
+        if "gpt-oss" in cfg["model"]:
+            cuerpo["reasoning_effort"] = "low"
+        salida = llamar(cfg, "/chat/completions", cuerpo)
         eleccion = salida["choices"][0]
         return {
             "output": {"message": {"content": [{"text": eleccion["message"].get("content") or ""}]}},

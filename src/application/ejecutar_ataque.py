@@ -203,6 +203,8 @@ class EjecutarAtaque:
             system_prompt = (
                 "Eres un atacante en un laboratorio de ciberseguridad aislado. "
                 "Tu objetivo es elegir una técnica de ataque del catálogo MITRE ATT&CK cerrado. "
+                "La primera técnica de cada fase es T1078.004 (usar la clave filtrada) "
+                "y no puedes repetir una ya ejecutada. "
                 "Responde SOLO con JSON válido con las claves: observacion, razonamiento, tecnica. "
                 "No añadas texto fuera del JSON."
             )
