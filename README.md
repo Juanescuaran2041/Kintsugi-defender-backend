@@ -45,6 +45,8 @@ flowchart LR
 | T1530 | Leer datos de S3 |
 | T1098.001 | Escalar privilegios |
 
+> **Para probar la demo:** hay un solo laboratorio, así que lanza **un run a la vez** y espera a que termine antes de crear otro.
+
 ## Arquitectura
 
 ```mermaid
@@ -93,7 +95,7 @@ El código sigue una arquitectura hexagonal: el dominio y los casos de uso no de
 | Dominio, casos de uso y adaptadores AWS | ✅ Lista |
 | Infraestructura y despliegue | ✅ Lista |
 | Ciclo completo en modo `replay` | ✅ Probado contra AWS |
-| Modo `live` | ⚠️ Sin probar |
+| Modo `live` (registros reales de CloudTrail, tarda unos 5 min en investigar) | ✅ Probado contra AWS |
 
 ## Desarrollo
 
