@@ -70,8 +70,10 @@ class _ApiError(Exception):
         error: str,
         message: str,
         field: str | None = None,
+        extra: dict[str, Any] | None = None,
     ) -> None:
         super().__init__(message)
+        self.extra = extra or {}
         self.status_code = status_code
         self.error = error
         self.message = message
@@ -141,6 +143,7 @@ class ApiHandler:
             return self._dispatch(method, path, headers, body, path_params)
         except _ApiError as exc:
             body_err: dict[str, Any] = {"error": exc.error, "message": exc.message}
+            body_err.update(exc.extra)
             if exc.field is not None:
                 body_err["field"] = exc.field
             return self._response(exc.status_code, body_err)
@@ -376,6 +379,10 @@ class ApiHandler:
             raise _ApiError(
                 422, "EVIDENCE_TAMPERED",
                 "El hash recalculado no coincide con el manifiesto.",
+                extra={
+                    "sha256_stored": resultado.sha256_stored,
+                    "sha256_calculated": resultado.sha256_calculated,
+                },
             )
         return self._response(200, {
             "run_id": run_id,

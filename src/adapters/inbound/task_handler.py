@@ -115,7 +115,7 @@ class TaskHandler:
             action = event.get("action")
             if not action:
                 return self._error(400, "VALIDATION_ERROR", "Falta el campo 'action'.")
-            return self._dispatch(action, event)
+            return self.dispatch(action, event)
         except RunNotFoundError as exc:
             return self._error(404, "NOT_FOUND", f"Run '{exc.args[0] if exc.args else exc}' no encontrado.")
         except UnapprovedRecommendationError:
@@ -140,7 +140,7 @@ class TaskHandler:
 
     # --- Dispatch ----------------------------------------------------------
 
-    def _dispatch(self, action: str, event: dict[str, Any]) -> dict[str, Any]:
+    def dispatch(self, action: str, event: dict[str, Any]) -> dict[str, Any]:
         if action == "init_run":
             return self._handle_init_run(event)
         if action == "check_killswitch":
