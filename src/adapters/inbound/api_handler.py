@@ -123,7 +123,7 @@ class ApiHandler:
             logger.warning("Evento no parseable: %s", exc)
             return self._response(400, {
                 "error": "VALIDATION_ERROR",
-                "message": "Evento de entrada invalido",
+                "message": "Evento de entrada inválido",
             })
 
         # CORS preflight: nunca valida token.
@@ -136,7 +136,7 @@ class ApiHandler:
         if not self._validate_token(token):
             return self._response(401, {
                 "error": "UNAUTHORIZED",
-                "message": "Falta o es invalido el token de operador",
+                "message": "Falta o es inválido el token de operador",
             })
 
         try:
