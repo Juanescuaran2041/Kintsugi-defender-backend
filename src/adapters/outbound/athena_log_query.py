@@ -38,6 +38,8 @@ logger = logging.getLogger(__name__)
 # Estados terminales de una ejecución de Athena.
 _ESTADOS_FINALES = {"SUCCEEDED", "FAILED", "CANCELLED"}
 
+_ESPERA_ENTREGA = 30
+
 # Columnas de la tabla de CloudTrail -> claves del evento CloudTrail.
 _COLUMNA_A_CLAVE: dict[str, str] = {
     "eventid": "eventID",
@@ -69,22 +71,37 @@ class AthenaLogQuery(LogQueryPort):
         poll_interval: float = 1.0,
         clock: Callable[[], float] = time.monotonic,
         sleep: Callable[[float], None] = time.sleep,
+        eventos_esperados: int = 0,
     ) -> None:
         self._config = config
         self._client = client or boto3.client("athena", region_name=config.region)
         self._poll_interval = poll_interval
         self._clock = clock
         self._sleep = sleep
+        # En live se reconsulta hasta ver estos eventName distintos (CloudTrail tarda).
+        self._esperados = eventos_esperados
 
     # --- LogQueryPort -------------------------------------------------
 
     def query_cloudtrail(
         self, run_id: str, start_time: str, end_time: str, timeout_seconds: int
     ) -> ResultadoConsulta:
-        """Consulta la tabla de CloudTrail respetando el timeout configurado."""
+        """Espera a que CloudTrail entregue los eventos del señuelo (tarda minutos)."""
+        usuario = self._escapar(self._config.decoy_user_name)
         where = self._filtro_tiempo(start_time, end_time)
+        where = f"{where} AND " if where else "WHERE "
+        where += f"useridentity LIKE '%{usuario}%'"
         sql = self._construir_sql(self._config.athena_cloudtrail_table, where)
-        return self._ejecutar(sql, timeout_seconds)
+        limite = self._clock() + max(timeout_seconds, 0)
+        eventos: list[dict[str, Any]] = []
+        while True:
+            consulta = self._ejecutar(sql, max(limite - self._clock(), 0))
+            eventos = consulta.eventos or eventos
+            if not consulta.timeout_expirado and len({e.get("eventName") for e in eventos}) >= self._esperados:
+                return ResultadoConsulta(eventos=eventos)
+            if self._clock() >= limite:
+                return ResultadoConsulta(eventos=eventos, timeout_expirado=True)
+            self._sleep(_ESPERA_ENTREGA)
 
     def query_replay_dataset(self, s3_path: str) -> ResultadoConsulta:
         """Consulta la tabla de replay filtrando por la ruta S3 del dataset."""

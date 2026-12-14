@@ -217,7 +217,7 @@ class TaskHandler:
         run_id = event["run_id"]
         start_time = event.get("start_time", "")
         end_time = event.get("end_time", "")
-        timeout_seconds = int(event.get("timeout_seconds", 300))
+        timeout_seconds = int(event.get("timeout_seconds", 780))
 
         resultado = self._investigar_incidente.ejecutar(
             run_id, start_time, end_time, timeout_seconds

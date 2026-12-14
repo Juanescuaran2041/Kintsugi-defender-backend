@@ -107,7 +107,7 @@ class KintsugiStack(Stack):
         }
         codigo = lambda_.Code.from_asset(str(RAIZ), exclude=["*", "!src", "!src/**", "**/__pycache__"])
 
-        tarea = self._funcion("Tarea", "src.adapters.inbound.lambdas.task", codigo, entorno, Duration.minutes(10))
+        tarea = self._funcion("Tarea", "src.adapters.inbound.lambdas.task", codigo, entorno, Duration.minutes(15))
         api_fn = self._funcion("Api", "src.adapters.inbound.lambdas.api", codigo, entorno, Duration.seconds(29))
 
         maquina = self._flujo(tarea)
@@ -226,7 +226,7 @@ class KintsugiStack(Stack):
             "cloudtrail_replay": (f"s3://{datos.bucket_name}/replay/", json_serde, texto),
             "cloudtrail_logs": (
                 f"s3://{rastro.bucket_name}/AWSLogs/{self.account}/CloudTrail/",
-                "org.apache.hive.hcatalog.data.JsonSerDe",
+                "org.openx.data.jsonserde.JsonSerDe",
                 "com.amazon.emr.cloudtrail.CloudTrailInputFormat",
             ),
         }

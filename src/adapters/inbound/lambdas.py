@@ -56,7 +56,7 @@ def _adaptadores() -> dict[str, Any]:
         "kill_switch": SSMKillSwitch(config),
         "evidence": S3EvidenceStore(config),
         "llm": _llm(config),
-        "logs": AthenaLogQuery(config),
+        "logs": AthenaLogQuery(config, eventos_esperados=5),  # catálogo: 5 técnicas
     }
 
 
