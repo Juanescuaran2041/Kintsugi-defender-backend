@@ -4,7 +4,7 @@ class FakeChatEngine:
         self.error = error
         self.calls = []
         
-    def respond(self, context, question, history:tuple[tuple[str,str], ...] = ()) -> str:
+    def respond(self, context:str, question:str, history:tuple[tuple[str,str], ...] = ()) -> str:
         self.calls.append((context, question, history))
         if self.error:
             raise self.error
