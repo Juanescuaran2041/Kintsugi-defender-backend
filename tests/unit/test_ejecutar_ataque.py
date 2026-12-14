@@ -206,8 +206,43 @@ def test_allowlist_violation_es_rechazada():
     assert any(d.motivo_rechazo == "not_in_allowlist" for d in rechazadas)
 
 
-def test_cubre_en_reattack_sobrescribe_estado():
-    """En reattack, las remediaciones aplicadas (CUBRE) sobrescriben el estado."""
+def test_cubre_en_reattack_solo_superpone_detected():
+    """Una alarma aplicada convierte el éxito en "detected"."""
+    repo = _make_repo(_make_run())
+
+    repo.save_recomendacion(Recomendacion(
+        rec_id="rec-1",
+        run_id="r1",
+        tipo=TipoRecomendacion.POLITICA_IAM,
+        descripcion="Revocar clave",
+        justificacion="Clave filtrada",
+        evidencia_event_ids=["evt-1"],
+        cambio_concreto="{}",
+        nivel_riesgo=NivelRiesgo.CRITICO,
+        accion=AccionRemediacion.ALARMA_CLAVE_FILTRADA,
+        estado=EstadoRecomendacion.APLICADA,
+    ))
+
+    llm = fakes.FakeReasoningEngine(default=json_valido("T1078.004"))
+    tools = fakes.FakeAttackToolsPort(
+        results={TecnicaID.T1078_004: ResultadoTecnica(TecnicaStatus.SUCCESS)}
+    )
+    kill = fakes.FakeKillSwitchPort(active=False)
+    config = _make_config()
+
+    use_case = EjecutarAtaque(repo, llm, tools, kill, config)
+    result = use_case.ejecutar("r1", Fase.REATTACK)
+
+    tecnica = next(
+        (t for t in result.tecnicas_ejecutadas if t.tecnica_id == TecnicaID.T1078_004),
+        None,
+    )
+    assert tecnica is not None
+    assert tecnica.status == TecnicaStatus.DETECTED
+
+
+def test_cubre_en_reattack_no_inventa_bloqueos():
+    """Si AWS dejó pasar la técnica, una remediación no la marca como bloqueada."""
     repo = _make_repo(_make_run())
 
     repo.save_recomendacion(Recomendacion(
@@ -238,4 +273,17 @@ def test_cubre_en_reattack_sobrescribe_estado():
         None,
     )
     assert tecnica is not None
-    assert tecnica.status == TecnicaStatus.BLOCKED  # CUBRE sobreescribe SUCCESS
+    assert tecnica.status == TecnicaStatus.SUCCESS
+
+
+def test_se_intentan_las_cinco_aunque_el_llm_repita():
+    repo = _make_repo(_make_run())
+    llm = fakes.FakeReasoningEngine(default=json_valido("T1078.004"))
+    use_case = EjecutarAtaque(repo, llm, fakes.FakeAttackToolsPort(), fakes.FakeKillSwitchPort(active=False), _make_config())
+
+    result = use_case.ejecutar("r1", Fase.INITIAL)
+
+    assert {t.tecnica_id for t in result.tecnicas_ejecutadas} == set(TecnicaID)
+    assert all(d.resultado for d in result.decisiones if d.aceptada)
+    pasos = [d.paso for d in result.decisiones]
+    assert pasos == sorted(set(pasos)) and pasos[-1] <= 10

@@ -34,6 +34,40 @@ TIPOS_VALIDOS = {t.value for t in TipoRecomendacion}
 NIVELES_VALIDOS = {n.value for n in NivelRiesgo}
 
 
+# (accion, tipo, riesgo, técnica que motiva, descripción, cambio)
+_BASE = (
+    ("revocar_clave_filtrada", "politica_iam", "critico", "T1078.004",
+     "Desactivar la clave de acceso filtrada", {"iam:UpdateAccessKey": "Inactive"}),
+    ("denegar_lectura_senuelo", "politica_iam", "alto", "T1530",
+     "Denegar la lectura del bucket señuelo", {"Effect": "Deny", "Action": "s3:GetObject"}),
+    ("denegar_enumeracion_usuarios", "politica_iam", "medio", "T1087.004",
+     "Denegar la enumeración de usuarios IAM", {"Effect": "Deny", "Action": "iam:ListUsers"}),
+    ("denegar_listado_buckets", "politica_iam", "medio", "T1526",
+     "Denegar el listado de buckets", {"Effect": "Deny", "Action": "s3:ListAllMyBuckets"}),
+    ("alarma_escalada", "alarma", "medio", "T1098.001",
+     "Alarmar los intentos de escalar privilegios", {"eventName": "AttachUserPolicy"}),
+)
+
+
+def _recomendaciones_base(hallazgos: list[Hallazgo]) -> list[dict[str, Any]]:
+    """Recomendaciones del catálogo para las técnicas observadas (todas si no hay registros)."""
+    vistas = {h.tecnica_mitre for h in hallazgos}
+    return [
+        {
+            "accion": accion, "tipo": tipo, "nivel_riesgo": riesgo, "descripcion": descripcion,
+            "justificacion": f"Regla del catálogo para la técnica {tecnica}.",
+            "evidencia_event_ids": [h.event_id for h in hallazgos if h.tecnica_mitre == tecnica],
+            "cambio_concreto": cambio,
+        }
+        for accion, tipo, riesgo, tecnica, descripcion, cambio in _BASE
+        if not vistas or tecnica in vistas
+    ][:5]
+
+
+def _como_texto(valor: Any) -> str:
+    return valor if isinstance(valor, str) else json.dumps(valor, ensure_ascii=False)
+
+
 @dataclass
 class GenerarRecomendacionResult:
     run: Run
@@ -66,6 +100,7 @@ class GenerarRecomendacion:
         recomendaciones_llm = self._pedir_recomendaciones_llm(run_id, hallazgos, veredicto)
 
         # Validar y construir objetos Recomendacion.
+
         recomendaciones: list[Recomendacion] = []
         for i, rec_data in enumerate(recomendaciones_llm[:5]):
             try:
@@ -74,6 +109,13 @@ class GenerarRecomendacion:
             except (ValueError, KeyError) as e:
                 logger.warning("Recomendación %d inválida: %s", i + 1, e)
                 continue
+
+        # Sin propuesta válida del modelo el flujo no puede quedarse sin qué aprobar.
+        if not recomendaciones:
+            recomendaciones = [
+                self._construir_recomendacion(run_id, i + 1, datos, hallazgos)
+                for i, datos in enumerate(_recomendaciones_base(hallazgos))
+            ]
 
         # Ordenar por nivel de riesgo (critico > alto > medio > bajo).
         orden_riesgo = {
@@ -88,8 +130,7 @@ class GenerarRecomendacion:
         for rec in recomendaciones:
             self._repo.save_recomendacion(rec)
 
-        # Actualizar estado del run.
-        run.status = RunStatus.AWAITING_APPROVAL
+        # AWAITING_APPROVAL lo pone wait_approval, cuando ya existe el task token.
         run.updated_at = datetime.now(timezone.utc)
         self._repo.save_run(run)
 
@@ -182,7 +223,7 @@ class GenerarRecomendacion:
             descripcion=str(data.get("descripcion", "")),
             justificacion=str(data.get("justificacion", "")),
             evidencia_event_ids=evidencia_ids,
-            cambio_concreto=str(data.get("cambio_concreto", "")),
+            cambio_concreto=_como_texto(data.get("cambio_concreto", "")),
             nivel_riesgo=NivelRiesgo(nivel_str),
             accion=AccionRemediacion(accion_str),
             hallazgo_ids=hallazgo_ids,

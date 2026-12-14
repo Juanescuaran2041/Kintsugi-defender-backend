@@ -5,3 +5,5 @@ __pycache__/
 .hypothesis/
 cdk.out/
 .env
+*.egg-info/
+cdk.out/

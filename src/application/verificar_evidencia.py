@@ -17,6 +17,7 @@ from src.domain.entities.evidencia import (
     AccionCustodia,
 )
 from src.domain.entities.run import Run, RunStatus
+from src.domain.entities.tecnica_ataque import Fase
 from src.domain.ports.evidence_store import EvidenceStore
 from src.domain.ports.run_repository import RunRepository
 from src.shared.exceptions import RunNotFoundError
@@ -43,10 +44,14 @@ class VerificarEvidencia:
         self._repo = run_repository
         self._store = evidence_store
 
-    def ejecutar(self, run_id: str) -> VerificarEvidenciaResult:
+    def ejecutar(self, run_id: str, sellar: bool = False) -> VerificarEvidenciaResult:
         run = self._repo.get_run(run_id)
         if run is None:
             raise RunNotFoundError(run_id)
+
+        previa = self._repo.get_evidencia(run_id)
+        if previa is not None and not sellar:
+            return self._verificar_sellada(run, previa)
 
         # 1. Recopilar el contenido de la evidencia.
         contenido = self._construir_contenido_evidencia(run)
@@ -65,13 +70,7 @@ class VerificarEvidencia:
             "s3_key": s3_key,
             "sha256": sha256_stored,
             "sealed_at": datetime.now(timezone.utc).isoformat(),
-            "archivos": [
-                "hallazgos.json",
-                "tecnicas.json",
-                "decisiones.json",
-                "recomendaciones.json",
-                "veredicto.json",
-            ],
+            "archivos": [f"evidencia-{run_id}.json"],
         }
         manifiesto_key = self._store.put_manifest(run_id, manifiesto)
 
@@ -127,9 +126,33 @@ class VerificarEvidencia:
             sealed_at=evidencia.sealed_at.isoformat(),
         )
 
+    def _verificar_sellada(self, run: Run, evidencia: Evidencia) -> VerificarEvidenciaResult:
+        """Compara lo que hay hoy en el almacén con el hash guardado al sellar."""
+        calculado = hashlib.sha256(self._store.get_evidence_bytes(evidencia.s3_key)).hexdigest()
+        integridad = "ok" if calculado == evidencia.sha256 else "alterada"
+        self._repo.append_custody_entry(
+            run.run_id,
+            "sistema",
+            AccionCustodia.VERIFIED,
+            {"sha256_stored": evidencia.sha256, "sha256_calculated": calculado, "integridad": integridad},
+        )
+        return VerificarEvidenciaResult(
+            run=run,
+            evidencia=evidencia,
+            sha256_stored=evidencia.sha256,
+            sha256_calculated=calculado,
+            integridad=integridad,
+            sealed_at=evidencia.sealed_at.isoformat(),
+        )
+
     def _construir_contenido_evidencia(self, run: Run) -> dict:
         """Construye el diccionario con todo el contenido de evidencia del run."""
+        fases = (Fase.INITIAL, Fase.REATTACK)
         return {
+            "hallazgos": [asdict(h) for h in self._repo.list_hallazgos(run.run_id)],
+            "tecnicas": [asdict(t) for f in fases for t in self._repo.list_tecnicas(run.run_id, f)],
+            "decisiones": [asdict(d) for f in fases for d in self._repo.list_decisiones(run.run_id, f.value)],
+            "recomendaciones": [asdict(r) for r in self._repo.list_recomendaciones(run.run_id)],
             "run_id": run.run_id,
             "mode": run.mode.value,
             "status": run.status.value,

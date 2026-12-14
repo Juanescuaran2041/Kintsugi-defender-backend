@@ -125,6 +125,11 @@ class SimulatedLab(AttackToolsPort):
             recursos=[self.target_arn(tecnica_id)],
         )
 
+    # --- RemediationPort -----------------------------------------------
+
+    def apply(self, accion: AccionRemediacion, run_id: str) -> None:
+        """No hay nada que cambiar: execute() lee del repositorio lo ya aplicado."""
+
     # --- API adicional para pruebas -----------------------------------
 
     def set_applied_actions(self, acciones: set[AccionRemediacion]) -> None:

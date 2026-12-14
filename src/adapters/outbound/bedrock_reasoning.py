@@ -34,7 +34,7 @@ class BedrockReasoning(ReasoningEngine):
 
     def __init__(self, config: Config, client: Any | None = None) -> None:
         self._config = config
-        self._client = client or boto3.client("bedrock-runtime", region_name=config.region)
+        self._client = client or boto3.client("bedrock-runtime", region_name=config.bedrock_region)
 
     def invoke(self, system_prompt: str, user_message: str, max_tokens: int) -> str:
         """Invoca el modelo y retorna el texto de la respuesta.
@@ -74,7 +74,9 @@ class BedrockReasoning(ReasoningEngine):
         texto = self._extraer_texto(respuesta)
         if respuesta.get("stopReason") == "max_tokens":
             logger.warning("Bedrock alcanzó el límite de tokens; se retorna contenido parcial")
-        return texto
+        # Todos los llamadores esperan JSON y el modelo a veces lo envuelve en ``` o texto.
+        inicio, fin = texto.find("{"), texto.rfind("}")
+        return texto[inicio : fin + 1] if 0 <= inicio < fin else texto
 
     @staticmethod
     def _extraer_texto(respuesta: dict[str, Any]) -> str:

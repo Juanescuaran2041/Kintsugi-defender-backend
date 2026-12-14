@@ -32,7 +32,6 @@ from src.application.aprobar_recomendacion import (
     RecomendacionNoEncontradaError,
     RecomendacionYaDecididaError,
 )
-from src.application.calcular_puntaje import CalcularPuntaje
 from src.application.verificar_evidencia import VerificarEvidencia
 from src.domain.entities.decision import DecisionAtacante, DecisionAtacanteOrigen, Veredicto, VeredictoResultado
 from src.domain.entities.run import Run, RunMode, RunStatus
@@ -71,8 +70,10 @@ class _ApiError(Exception):
         error: str,
         message: str,
         field: str | None = None,
+        extra: dict[str, Any] | None = None,
     ) -> None:
         super().__init__(message)
+        self.extra = extra or {}
         self.status_code = status_code
         self.error = error
         self.message = message
@@ -92,17 +93,18 @@ class ApiHandler:
         reasoning_engine: ReasoningEngine,
         log_query: LogQueryPort,
         remediation_port: RemediationPort,
+        resume_workflow: Callable[[str], None] = lambda task_token: None,
     ) -> None:
         self._repo = run_repository
         self._kill_switch = kill_switch
         self._evidence_store = evidence_store
         self._start_execution = start_execution
         self._validate_token = validate_token
+        self._resume_workflow = resume_workflow
 
         # Casos de uso (inyección de puertos).
         self._aprobar = AprobarRecomendacion(run_repository)
         self._aplicar = AplicarRecomendaciones(run_repository, remediation_port)
-        self._calcular_puntaje = CalcularPuntaje(run_repository)
         self._verificar_evidencia = VerificarEvidencia(run_repository, evidence_store)
         self._ejecutar_ataque = None  # type: ignore[assignment]
         self._investigar_incidente = None  # type: ignore[assignment]
@@ -121,7 +123,7 @@ class ApiHandler:
             logger.warning("Evento no parseable: %s", exc)
             return self._response(400, {
                 "error": "VALIDATION_ERROR",
-                "message": "Evento de entrada invalido",
+                "message": "Evento de entrada inválido",
             })
 
         # CORS preflight: nunca valida token.
@@ -134,13 +136,14 @@ class ApiHandler:
         if not self._validate_token(token):
             return self._response(401, {
                 "error": "UNAUTHORIZED",
-                "message": "Falta o es invalido el token de operador",
+                "message": "Falta o es inválido el token de operador",
             })
 
         try:
             return self._dispatch(method, path, headers, body, path_params)
         except _ApiError as exc:
             body_err: dict[str, Any] = {"error": exc.error, "message": exc.message}
+            body_err.update(exc.extra)
             if exc.field is not None:
                 body_err["field"] = exc.field
             return self._response(exc.status_code, body_err)
@@ -348,6 +351,7 @@ class ApiHandler:
         """POST /runs/{runId}/recommendations/{recId}/approve."""
         operator_id = self._obtener_operator_id(body)
         resultado = self._aprobar.aprobar(run_id, rec_id, operator_id)
+        self._reanudar_si_completo(run_id, resultado.todas_decididas)
         return self._response(200, {
             "rec_id": resultado.rec_id,
             "estado": resultado.estado.value,
@@ -360,6 +364,7 @@ class ApiHandler:
         operator_id = self._obtener_operator_id(body)
         motivo = body.get("reason") if isinstance(body, dict) else None
         resultado = self._aprobar.rechazar(run_id, rec_id, operator_id, motivo)
+        self._reanudar_si_completo(run_id, resultado.todas_decididas)
         return self._response(200, {
             "rec_id": resultado.rec_id,
             "estado": resultado.estado.value,
@@ -374,6 +379,10 @@ class ApiHandler:
             raise _ApiError(
                 422, "EVIDENCE_TAMPERED",
                 "El hash recalculado no coincide con el manifiesto.",
+                extra={
+                    "sha256_stored": resultado.sha256_stored,
+                    "sha256_calculated": resultado.sha256_calculated,
+                },
             )
         return self._response(200, {
             "run_id": run_id,
@@ -401,25 +410,30 @@ class ApiHandler:
         if run is None:
             raise RunNotFoundError(run_id)
 
-        resultado = self._calcular_puntaje.ejecutar(run_id)
-        if resultado.score_after is None:
+        if run.score_after is None or run.score_before is None:
             raise _ApiError(
                 422, "SCORE_NOT_READY",
                 "El Run aun no ha completado el ciclo completo.",
             )
+        detalle = run.score_breakdown or {}
         return self._response(200, {
             "run_id": run_id,
-            "score_before": resultado.score_before,
-            "score_after": resultado.score_after,
-            "delta": resultado.delta,
+            "score_before": run.score_before,
+            "score_after": run.score_after,
+            "delta": run.score_after - run.score_before,
             "breakdown": {
-                "cobertura": resultado.breakdown.cobertura,
-                "reduccion": resultado.breakdown.reduccion,
-                "deteccion": resultado.breakdown.deteccion,
+                clave: detalle.get(f"{clave}_after", 0.0)
+                for clave in ("cobertura", "reduccion", "deteccion")
             },
         })
 
     # --- Helpers internos ---------------------------------------------------
+
+    def _reanudar_si_completo(self, run_id: str, todas_decididas: bool) -> None:
+        """Con la última decisión se reanuda el workflow en WaitApproval (D8)."""
+        run = self._repo.get_run(run_id) if todas_decididas else None
+        if run is not None and run.task_token:
+            self._resume_workflow(run.task_token)
 
     def _construir_tecnicas(self, run_id: str) -> list[dict[str, Any]]:
         """Mapea tecnicas initial/reattack + decisiones al formato D15."""

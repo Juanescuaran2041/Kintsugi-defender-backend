@@ -17,9 +17,9 @@ Hackathon AWS desde Cero · Código Facilito + AWS · diciembre 2026
 | | |
 |---|---|
 | 🎬 **Video (máx. 5 min):** | _pendiente_ |
-| 🌐 **Demo en línea:** | _pendiente_ |
+| 🌐 **Demo en línea:** | <https://d2bn37jax1bgvb.cloudfront.net> (pide el token de operador) |
 
-📷 **Captura del sistema funcionando:** _pendiente_
+![Run completo en replay contra la API desplegada](docs/img/app.png)
 
 ## El problema
 
@@ -45,38 +45,55 @@ flowchart LR
 | T1530 | Leer datos de S3 |
 | T1098.001 | Escalar privilegios |
 
-## Arquitectura prevista
+## Arquitectura
 
 ```mermaid
 flowchart TB
-    UI[Dashboard React] --> API[API Gateway] --> L[Lambda]
-    L --> SF[Step Functions] --> T[Lambda: casos de uso]
-    T --> BR[Bedrock + Guardrails]
-    T --> LAB[Laboratorio señuelo: IAM y S3]
-    LAB --> CT[CloudTrail] --> AT[Athena] --> T
-    T --> DB[(DynamoDB)]
-    T --> EV[(S3 con Object Lock)]
+    U[Persona] --> CF[CloudFront] --> WEB[(S3 privado: dashboard React)]
+    U -->|token de operador| API[API Gateway HTTP] --> LA[Lambda API]
+    LA --> SF[Step Functions] --> LT[Lambda de tareas]
+    SF -->|espera la aprobación| LA
+    LT --> BR[Bedrock: Claude Haiku 4.5]
+    LT --> LAB[Laboratorio señuelo: usuario IAM y bucket S3]
+    LAB --> CT[CloudTrail con data events] --> RS[(S3 de registros)]
+    RS --> AT[Athena + Glue] --> LT
+    LT --> DB[(DynamoDB)]
+    LT --> EV[(S3 con Object Lock)]
+    LT --> SM[Secrets Manager]
+    LT --> SSM[SSM: parada de emergencia]
+    LT --> AL[EventBridge y CloudWatch: alarmas]
 ```
 
 | Servicio AWS | Para qué |
 |---|---|
-| Amazon Bedrock | Decisiones del atacante, hipótesis, veredicto y recomendaciones |
-| Step Functions | Orquestar el ciclo y esperar la aprobación humana |
-| Lambda y API Gateway | API y casos de uso |
-| CloudTrail y Athena | Registros y consultas |
-| DynamoDB | Runs, hallazgos, recomendaciones y cadena de custodia |
-| S3 | Evidencia sellada y bucket señuelo |
+| Amazon Bedrock | El atacante elige técnicas; el defensor propone hipótesis, veredicto y recomendaciones |
+| AWS Step Functions | Orquesta el ciclo y se detiene con un *task token* hasta que una persona decide |
+| AWS Lambda | API y casos de uso (una función para cada lado) |
+| Amazon API Gateway | HTTP API de nueve endpoints |
+| Amazon DynamoDB | Runs, decisiones, hallazgos, recomendaciones y cadena de custodia, en una sola tabla |
+| Amazon S3 | Bucket señuelo, registros, evidencia sellada con Object Lock y sitio web |
+| Amazon CloudFront | Publica el dashboard desde un bucket privado |
+| AWS CloudTrail | Registra cada acción del atacante, incluidas las lecturas de objetos |
+| Amazon Athena y AWS Glue | El defensor consulta esos registros con SQL |
+| AWS IAM | Usuario señuelo con límite de permisos; las correcciones son políticas *Deny* |
+| AWS Secrets Manager | Clave señuelo y token de operador |
+| AWS Systems Manager | Parámetro de parada de emergencia |
+| Amazon EventBridge y CloudWatch | Alarma ante intentos de escalar privilegios |
+| AWS Budgets | Presupuesto de 10 USD |
+| AWS CDK | Toda la infraestructura en un stack |
 
 El código sigue una arquitectura hexagonal: el dominio y los casos de uso no dependen de AWS.
+
+**Si Bedrock no responde**, el ciclo no se detiene: el atacante sigue el orden del catálogo, el veredicto se calcula con los registros y las recomendaciones salen del catálogo. La consola marca esos pasos. En la cuenta de la demo Bedrock aún no tiene acceso ni cuota, así que hoy corre así.
 
 ## Estado
 
 | Parte | Estado |
 |---|---|
-| Base: dominio, puertos y fakes | ✅ Lista |
-| Casos de uso y adaptadores AWS | ✅ Lista |
-| Infraestructura y despliegue | ⏳ Pendiente (CDK) |
-| Documentación (API, scoring) | ✅ Lista |
+| Dominio, casos de uso y adaptadores AWS | ✅ Lista |
+| Infraestructura y despliegue | ✅ Lista |
+| Ciclo completo en modo `replay` | ✅ Probado contra AWS |
+| Modo `live` | ⚠️ Sin probar |
 
 ## Desarrollo
 
@@ -85,8 +102,33 @@ Requiere Python 3.12. En PowerShell:
 ```powershell
 py -3.12 -m venv .venv
 .venv\Scripts\Activate.ps1
-pip install boto3 pytest hypothesis
+pip install -e ".[dev]"
 python -m pytest tests/unit -q
+```
+
+## Despliegue
+
+Con credenciales de una cuenta de laboratorio y Node.js instalado:
+
+```powershell
+pip install -e ".[cdk]"   # con el entorno virtual activo
+npx aws-cdk@2 bootstrap
+npx aws-cdk@2 deploy -c web_dist=..\Kintsugi-defender-frontend\dist
+```
+
+Sin `web_dist` no se publica el dashboard (y se borra si ya estaba). Otros contextos: `-c simulated_lab=1` (no toca IAM real) y `-c budget_email=<correo>`. Para usar Claude en Bedrock hay que enviar antes el formulario de casos de uso de Anthropic en la consola y tener cuota de tokens en la región del modelo (`us-west-2`).
+
+El token de operador se lee con:
+
+```powershell
+aws secretsmanager get-secret-value --secret-id kintsugi/operator-token --query SecretString --output text
+```
+
+Para borrar todo (sin probar todavía), primero apunta a la cuenta correcta:
+
+```powershell
+$env:AWS_PROFILE = "<perfil de la cuenta de laboratorio>"
+python scripts/teardown.py
 ```
 
 ## Seguridad

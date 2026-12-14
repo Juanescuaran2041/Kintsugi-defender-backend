@@ -269,7 +269,7 @@ def test_ciclo_completo_desde_post_runs_hasta_puntaje():
     assert resp["statusCode"] == 200
     status_body = json.loads(resp["body"])
     assert status_body["run_id"] == run_id
-    assert status_body["status"] == "scoring"
+    assert status_body["status"] == "completed"
     assert len(status_body["tecnicas"]) == 5
 
     # 12. api_handler GET /score → puntaje

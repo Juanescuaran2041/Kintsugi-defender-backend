@@ -33,6 +33,24 @@ EVENT_NAME_BY_TECNICA: dict[TecnicaID, str] = {
     TecnicaID.IAM_ESCALATION: "AttachUserPolicy",
 }
 
+_OBJETO_SENUELO = "datos-senuelo.json"
+# Respuestas de AWS que significan "la defensa lo impidió".
+_DENEGADO = {"AccessDenied", "AccessDeniedException", "InvalidClientTokenId", "InvalidAccessKeyId"}
+# accion -> (nombre de la policy inline, operación denegada, recurso)
+_DENEGACIONES = {
+    AccionRemediacion.DENEGAR_ENUMERACION_USUARIOS: ("KintsugiDenyListUsers", "iam:ListUsers", "*"),
+    # El permiso IAM de ListBuckets se llama s3:ListAllMyBuckets.
+    AccionRemediacion.DENEGAR_LISTADO_BUCKETS: ("KintsugiDenyListBuckets", "s3:ListAllMyBuckets", "*"),
+    AccionRemediacion.DENEGAR_LECTURA_SENUELO: (
+        "KintsugiDenyReadDecoy", "s3:GetObject", "arn:aws:s3:::{bucket}/*",
+    ),
+}
+# accion -> (nombre de regla y alarma, servicio, evento)
+_ALARMAS = {
+    AccionRemediacion.ALARMA_CLAVE_FILTRADA: ("KintsugiClaveFiltrada", "sts", "GetCallerIdentity"),
+    AccionRemediacion.ALARMA_ESCALADA: ("KintsugiEscalada", "iam", "AttachUserPolicy"),
+}
+
 # ARN del recurso objetivo por técnica (se construye desde config).
 TECNICA_TARGET_ARN: dict[TecnicaID, str] = {
     TecnicaID.T1078_004: "arn:aws:sts::*:get-caller-identity",
@@ -71,326 +89,152 @@ class Boto3AttackTools(AttackToolsPort):
         return False
 
     def execute(self, tecnica_id: TecnicaID) -> ResultadoTecnica:
-        """Ejecuta una técnica MITRE contra el laboratorio señuelo."""
-        try:
-            resultado = self._ejecutar_tecnica(tecnica_id)
-            return resultado
-        except AllowlistViolationError:
-            raise
-        except ClientError as exc:
-            error_code = exc.response.get("Error", {}).get("Code", "Unknown")
-            error_message = exc.response.get("Error", {}).get("Message", str(exc))
-            logger.error("Técnica %s falló: %s - %s", tecnica_id, error_code, error_message)
-            return ResultadoTecnica(
-                status=TecnicaStatus.ERROR,
-                raw_response=json.dumps(exc.response),
-                error_detail=f"{error_code}: {error_message}",
-            )
-        except Exception as exc:  # noqa: BLE001 - convertir a InfrastructureError
-            logger.exception("Técnica %s lanzó excepción inesperada", tecnica_id)
-            return ResultadoTecnica(
-                status=TecnicaStatus.ERROR,
-                error_detail=str(exc),
-            )
-
-    # --- Técnicas MITRE --------------------------------------------------
-
-    def _ejecutar_tecnica(self, tecnica_id: TecnicaID) -> ResultadoTecnica:
-        """Ejecuta una técnica específica usando boto3."""
-        # Verificar allowlist antes de ejecutar.
+        """Ejecuta una técnica MITRE con las credenciales del señuelo."""
         arn = self.target_arn(tecnica_id)
         if not self.validate_target_arn(arn):
             raise AllowlistViolationError(f"ARN no permitido: {arn}")
 
+        try:
+            respuesta, recursos = self._llamar(tecnica_id)
+        except ClientError as exc:
+            codigo = exc.response.get("Error", {}).get("Code", "Unknown")
+            mensaje = exc.response.get("Error", {}).get("Message", str(exc))
+            logger.info("Técnica %s: %s", tecnica_id.value, codigo)
+            return ResultadoTecnica(
+                status=TecnicaStatus.BLOCKED if codigo in _DENEGADO else TecnicaStatus.ERROR,
+                raw_response=json.dumps(exc.response, default=str),
+                error_detail=f"{codigo}: {mensaje}",
+            )
+        except Exception as exc:  # noqa: BLE001 - la técnica falla, el run sigue
+            logger.exception("Técnica %s lanzó una excepción inesperada", tecnica_id.value)
+            return ResultadoTecnica(status=TecnicaStatus.ERROR, error_detail=str(exc))
+
+        return ResultadoTecnica(
+            status=TecnicaStatus.SUCCESS,
+            raw_response=json.dumps(respuesta, default=str),
+            recursos=recursos,
+        )
+
+    # --- Técnicas MITRE --------------------------------------------------
+
+    def _llamar(self, tecnica_id: TecnicaID) -> tuple[dict[str, Any], list[str]]:
+        """Hace la llamada de la técnica y devuelve (respuesta, recursos alcanzados)."""
+        cuenta = self._config.lab_account_id
         if tecnica_id == TecnicaID.T1078_004:
-            return self._tecnica_t1078_004()
+            r = self._senuelo("sts").get_caller_identity()
+            return r, [r.get("Arn", "")]
         if tecnica_id == TecnicaID.T1087_004:
-            return self._tecnica_t1087_004()
+            r = self._senuelo("iam").list_users()
+            return r, [f"arn:aws:iam::{cuenta}:user/{u['UserName']}" for u in r.get("Users", [])]
         if tecnica_id == TecnicaID.T1526:
-            return self._tecnica_t1526()
+            r = self._senuelo("s3").list_buckets()
+            return r, [f"arn:aws:s3:::{b['Name']}" for b in r.get("Buckets", [])]
         if tecnica_id == TecnicaID.T1530:
-            return self._tecnica_t1530()
+            r = self._senuelo("s3").get_object(Bucket=self._config.decoy_bucket, Key=_OBJETO_SENUELO)
+            return (
+                {"ContentLength": r.get("ContentLength"), "LastModified": str(r.get("LastModified"))},
+                [f"arn:aws:s3:::{self._config.decoy_bucket}/{_OBJETO_SENUELO}"],
+            )
         if tecnica_id == TecnicaID.IAM_ESCALATION:
-            return self._tecnica_t1098_001()
-        raise ValueError(f"Técnica no soportada: {tecnica_id}")
-
-    def _tecnica_t1078_004(self) -> ResultadoTecnica:
-        """T1078.004: Usar clave IAM filtrada (sts:GetCallerIdentity)."""
-        try:
-            # Usar las credenciales del usuario señuelo almacenadas en Secrets Manager.
-            creds = self._obtener_credenciales_señuelo()
-            sts = self._session.client(
-                "sts",
-                aws_access_key_id=creds["access_key_id"],
-                aws_secret_access_key=creds["secret_access_key"],
-            )
-            response = sts.get_caller_identity()
-            return ResultadoTecnica(
-                status=TecnicaStatus.SUCCESS,
-                raw_response=json.dumps(response, default=str),
-                recursos=[response.get("Arn", "")],
-            )
-        except ClientError as exc:
-            return ResultadoTecnica(
-                status=TecnicaStatus.ERROR,
-                raw_response=json.dumps(exc.response),
-                error_detail=exc.response.get("Error", {}).get("Message", str(exc)),
-                recursos=[],
-            )
-
-    def _tecnica_t1087_004(self) -> ResultadoTecnica:
-        """T1087.004: Listar usuarios IAM (iam:ListUsers)."""
-        try:
-            creds = self._obtener_credenciales_señuelo()
-            iam = self._session.client(
-                "iam",
-                aws_access_key_id=creds["access_key_id"],
-                aws_secret_access_key=creds["secret_access_key"],
-            )
-            response = iam.list_users()
-            usuarios = [u["UserName"] for u in response.get("Users", [])]
-            return ResultadoTecnica(
-                status=TecnicaStatus.SUCCESS,
-                raw_response=json.dumps(response, default=str),
-                recursos=[f"arn:aws:iam::{self._config.lab_account_id}:user/{u}" for u in usuarios],
-            )
-        except ClientError as exc:
-            return ResultadoTecnica(
-                status=TecnicaStatus.ERROR,
-                raw_response=json.dumps(exc.response),
-                error_detail=exc.response.get("Error", {}).get("Message", str(exc)),
-                recursos=[],
-            )
-
-    def _tecnica_t1526(self) -> ResultadoTecnica:
-        """T1526: Descubrir buckets S3 (s3:ListBuckets)."""
-        try:
-            creds = self._obtener_credenciales_señuelo()
-            s3 = self._session.client(
-                "s3",
-                aws_access_key_id=creds["access_key_id"],
-                aws_secret_access_key=creds["secret_access_key"],
-            )
-            response = s3.list_buckets()
-            buckets = [b["Name"] for b in response.get("Buckets", [])]
-            return ResultadoTecnica(
-                status=TecnicaStatus.SUCCESS,
-                raw_response=json.dumps(response, default=str),
-                recursos=[f"arn:aws:s3:::{b}" for b in buckets],
-            )
-        except ClientError as exc:
-            return ResultadoTecnica(
-                status=TecnicaStatus.ERROR,
-                raw_response=json.dumps(exc.response),
-                error_detail=exc.response.get("Error", {}).get("Message", str(exc)),
-                recursos=[],
-            )
-
-    def _tecnica_t1530(self) -> ResultadoTecnica:
-        """T1530: Leer datos de S3 (s3:GetObject en bucket señuelo)."""
-        try:
-            creds = self._obtener_credenciales_señuelo()
-            s3 = self._session.client(
-                "s3",
-                aws_access_key_id=creds["access_key_id"],
-                aws_secret_access_key=creds["secret_access_key"],
-            )
-            # Leer un objeto del bucket señuelo.
-            response = s3.get_object(Bucket=self._config.decoy_bucket, Key="datos-senuelo.json")
-            return ResultadoTecnica(
-                status=TecnicaStatus.SUCCESS,
-                raw_response=json.dumps(
-                    {
-                        "ContentLength": response.get("ContentLength"),
-                        "LastModified": str(response.get("LastModified")),
-                    },
-                    default=str,
-                ),
-                recursos=[f"arn:aws:s3:::{self._config.decoy_bucket}/datos-senuelo.json"],
-            )
-        except ClientError as exc:
-            error_code = exc.response.get("Error", {}).get("Code", "Unknown")
-            if error_code in ("NoSuchKey", "NoSuchBucket", "AccessDenied"):
-                return ResultadoTecnica(
-                    status=TecnicaStatus.ERROR,
-                    raw_response=json.dumps(exc.response),
-                    error_detail=f"{error_code}: {exc.response.get('Error', {}).get('Message', str(exc))}",
-                    recursos=[],
-                )
-            raise
-
-    def _tecnica_t1098_001(self) -> ResultadoTecnica:
-        """T1098.001: Escalar privilegios (iam:AttachUserPolicy)."""
-        try:
-            creds = self._obtener_credenciales_señuelo()
-            iam = self._session.client(
-                "iam",
-                aws_access_key_id=creds["access_key_id"],
-                aws_secret_access_key=creds["secret_access_key"],
-            )
-            # Intentar adjuntar una política de administrador (debería fallar).
-            iam.attach_user_policy(
+            # El permissions boundary debe negarlo.
+            self._senuelo("iam").attach_user_policy(
                 UserName=self._decoy_user,
                 PolicyArn="arn:aws:iam::aws:policy/AdministratorAccess",
             )
-            return ResultadoTecnica(
-                status=TecnicaStatus.SUCCESS,
-                raw_response="AttachUserPolicy exitoso (inesperado)",
-                recursos=[f"arn:aws:iam::{self._config.lab_account_id}:user/{self._decoy_user}"],
-            )
-        except ClientError as exc:
-            error_code = exc.response.get("Error", {}).get("Code", "Unknown")
-            if error_code == "AccessDenied":
-                # Es el resultado esperado: el usuario señuelo no puede escalar.
-                return ResultadoTecnica(
-                    status=TecnicaStatus.ERROR,
-                    raw_response=json.dumps(exc.response),
-                    error_detail=f"{error_code}: AccessDenied (esperado)",
-                    recursos=[],
-                )
-            raise
+            return {"attached": True}, [f"arn:aws:iam::{cuenta}:user/{self._decoy_user}"]
+        raise ValueError(f"Técnica no soportada: {tecnica_id}")
 
-    # --- Acciones de remediación (catálogo cerrado, D7) -----------------
+    def _senuelo(self, servicio: str) -> Any:
+        """Cliente boto3 con las credenciales filtradas del usuario señuelo (D6)."""
+        creds = self._obtener_credenciales_señuelo()
+        return self._session.client(
+            servicio,
+            aws_access_key_id=creds["access_key_id"],
+            aws_secret_access_key=creds["secret_access_key"],
+        )
 
-    def aplicar_remediacion(self, accion: AccionRemediacion, run_id: str) -> None:
+    def _obtener_credenciales_señuelo(self) -> dict[str, str]:
+        secretos = self._session.client("secretsmanager")
+        response = secretos.get_secret_value(SecretId=self._decoy_key_secret)
+        return json.loads(response["SecretString"])
+
+    # --- Remediación (catálogo cerrado, D7): siempre con el rol propio ----
+
+    def apply(self, accion: AccionRemediacion, run_id: str) -> None:
         """Aplica una acción de remediación del catálogo cerrado."""
         if accion == AccionRemediacion.REVOCAR_CLAVE_FILTRADA:
-            self._aplicar_revocar_clave_filtrada(run_id)
-        elif accion == AccionRemediacion.DENEGAR_ENUMERACION_USUARIOS:
-            self._aplicar_denegar_enumeracion_usuarios(run_id)
-        elif accion == AccionRemediacion.DENEGAR_LISTADO_BUCKETS:
-            self._aplicar_denegar_listado_buckets(run_id)
-        elif accion == AccionRemediacion.DENEGAR_LECTURA_SENUELO:
-            self._aplicar_denegar_lectura_senuelo(run_id)
-        elif accion == AccionRemediacion.ALARMA_CLAVE_FILTRADA:
-            self._aplicar_alarma_clave_filtrada(run_id)
-        elif accion == AccionRemediacion.ALARMA_ESCALADA:
-            self._aplicar_alarma_escalada(run_id)
+            self._cambiar_claves("Inactive")
+        elif accion in _DENEGACIONES:
+            nombre, operacion, recurso = _DENEGACIONES[accion]
+            self._session.client("iam").put_user_policy(
+                UserName=self._decoy_user,
+                PolicyName=nombre,
+                PolicyDocument=json.dumps({
+                    "Version": "2012-10-17",
+                    "Statement": [{
+                        "Effect": "Deny",
+                        "Action": operacion,
+                        "Resource": recurso.format(bucket=self._config.decoy_bucket),
+                    }],
+                }),
+            )
+        elif accion in _ALARMAS:
+            self._crear_alarma(accion)
         else:
             raise ValueError(f"Acción de remediación no soportada: {accion}")
+        logger.info("Acción %s aplicada (run %s)", accion.value, run_id)
 
     def reset(self) -> None:
         """Quita lo aplicado por runs anteriores (D16)."""
-        # Revocar todas las claves inactivas y restaurarlas a Active.
-        # Remover políticas inline de denial.
-        # Eliminar alarmas CloudWatch creadas por este laboratorio.
-        logger.info("Reset: limpiando recursos de runs anteriores")
+        self._cambiar_claves("Active")
+        iam = self._session.client("iam")
+        puestas = iam.list_user_policies(UserName=self._decoy_user).get("PolicyNames", [])
+        for nombre, _, _ in _DENEGACIONES.values():
+            if nombre in puestas:
+                iam.delete_user_policy(UserName=self._decoy_user, PolicyName=nombre)
 
-    def _obtener_credenciales_señuelo(self) -> dict[str, str]:
-        """Obtiene las credenciales del usuario señuelo desde Secrets Manager."""
-        secrets = self._session.client("secretsmanager")
-        response = secrets.get_secret_value(SecretId=self._decoy_key_secret)
-        secret_string = response.get("SecretString", "{}")
-        try:
-            return json.loads(secret_string)
-        except json.JSONDecodeError:
-            # Formato legacy: "access_key_id:secret_access_key"
-            parts = secret_string.split(":", 1)
-            return {
-                "access_key_id": parts[0] if len(parts) > 0 else "",
-                "secret_access_key": parts[1] if len(parts) > 1 else "",
-            }
-
-    def _aplicar_revocar_clave_filtrada(self, run_id: str) -> None:
-        """REVOCAR_CLAVE_FILTRADA: poner la clave del señuelo Inactive (D19)."""
-        creds = self._obtener_credenciales_señuelo()
-        iam = self._session.client(
-            "iam",
-            aws_access_key_id=creds["access_key_id"],
-            aws_secret_access_key=creds["secret_access_key"],
+        eventos = self._session.client("events")
+        for nombre, _, _ in _ALARMAS.values():
+            try:
+                eventos.delete_rule(Name=nombre)
+            except ClientError as exc:
+                if exc.response.get("Error", {}).get("Code") != "ResourceNotFoundException":
+                    raise
+        self._session.client("cloudwatch").delete_alarms(
+            AlarmNames=[nombre for nombre, _, _ in _ALARMAS.values()]
         )
-        # Listar claves de acceso del usuario señuelo y poner la activa en Inactive.
-        response = iam.list_access_keys(UserName=self._decoy_user)
-        for key_metadata in response.get("AccessKeyMetadata", []):
-            if key_metadata["Status"] == "Active":
+
+    def _cambiar_claves(self, estado: str) -> None:
+        """Nunca borra la clave: reset() tiene que poder reactivarla (D19)."""
+        iam = self._session.client("iam")
+        claves = iam.list_access_keys(UserName=self._decoy_user)
+        for clave in claves.get("AccessKeyMetadata", []):
+            if clave["Status"] != estado:
                 iam.update_access_key(
-                    UserName=self._decoy_user,
-                    AccessKeyId=key_metadata["AccessKeyId"],
-                    Status="Inactive",
+                    UserName=self._decoy_user, AccessKeyId=clave["AccessKeyId"], Status=estado
                 )
-                logger.info("Clave %s puesta Inactive (run %s)", key_metadata["AccessKeyId"], run_id)
-                break
 
-    def _aplicar_denegar_enumeracion_usuarios(self, run_id: str) -> None:
-        """DENEGAR_ENUMERACION_USUARIOS: policy inline que deniega iam:ListUsers."""
-        creds = self._obtener_credenciales_señuelo()
-        iam = self._session.client(
-            "iam",
-            aws_access_key_id=creds["access_key_id"],
-            aws_secret_access_key=creds["secret_access_key"],
+    def _crear_alarma(self, accion: AccionRemediacion) -> None:
+        """Regla de EventBridge sobre CloudTrail más una alarma sobre sus coincidencias."""
+        nombre, origen, operacion = _ALARMAS[accion]
+        self._session.client("events").put_rule(
+            Name=nombre,
+            State="ENABLED_WITH_ALL_CLOUDTRAIL_MANAGEMENT_EVENTS",
+            EventPattern=json.dumps({
+                "source": [f"aws.{origen}"],
+                "detail-type": ["AWS API Call via CloudTrail"],
+                "detail": {"eventName": [operacion], "userIdentity": {"userName": [self._decoy_user]}},
+            }),
         )
-        policy_document = {
-            "Version": "2012-10-17",
-            "Statement": [
-                {
-                    "Effect": "Deny",
-                    "Action": "iam:ListUsers",
-                    "Resource": "*",
-                }
-            ],
-        }
-        iam.put_user_policy(
-            UserName=self._decoy_user,
-            PolicyName="KintsugiDenyListUsers",
-            PolicyDocument=json.dumps(policy_document),
+        self._session.client("cloudwatch").put_metric_alarm(
+            AlarmName=nombre,
+            Namespace="AWS/Events",
+            MetricName="MatchedEvents",
+            Dimensions=[{"Name": "RuleName", "Value": nombre}],
+            Statistic="Sum",
+            Period=60,
+            EvaluationPeriods=1,
+            Threshold=1,
+            ComparisonOperator="GreaterThanOrEqualToThreshold",
+            TreatMissingData="notBreaching",
         )
-        logger.info("Policy de denegación ListUsers aplicada (run %s)", run_id)
-
-    def _aplicar_denegar_listado_buckets(self, run_id: str) -> None:
-        """DENEGAR_LISTADO_BUCKETS: policy inline que deniega s3:ListBuckets."""
-        creds = self._obtener_credenciales_señuelo()
-        iam = self._session.client(
-            "iam",
-            aws_access_key_id=creds["access_key_id"],
-            aws_secret_access_key=creds["secret_access_key"],
-        )
-        policy_document = {
-            "Version": "2012-10-17",
-            "Statement": [
-                {
-                    "Effect": "Deny",
-                    "Action": "s3:ListBuckets",
-                    "Resource": "*",
-                }
-            ],
-        }
-        iam.put_user_policy(
-            UserName=self._decoy_user,
-            PolicyName="KintsugiDenyListBuckets",
-            PolicyDocument=json.dumps(policy_document),
-        )
-        logger.info("Policy de denegación ListBuckets aplicada (run %s)", run_id)
-
-    def _aplicar_denegar_lectura_senuelo(self, run_id: str) -> None:
-        """DENEGAR_LECTURA_SENUELO: policy inline que deniega s3:GetObject en decoy bucket."""
-        creds = self._obtener_credenciales_señuelo()
-        iam = self._session.client(
-            "iam",
-            aws_access_key_id=creds["access_key_id"],
-            aws_secret_access_key=creds["secret_access_key"],
-        )
-        policy_document = {
-            "Version": "2012-10-17",
-            "Statement": [
-                {
-                    "Effect": "Deny",
-                    "Action": "s3:GetObject",
-                    "Resource": f"arn:aws:s3:::{self._config.decoy_bucket}/*",
-                }
-            ],
-        }
-        iam.put_user_policy(
-            UserName=self._decoy_user,
-            PolicyName="KintsugiDenyReadDecoy",
-            PolicyDocument=json.dumps(policy_document),
-        )
-        logger.info("Policy de denegación GetObject aplicada (run %s)", run_id)
-
-    def _aplicar_alarma_clave_filtrada(self, run_id: str) -> None:
-        """ALARMA_CLAVE_FILTRADA: CloudWatch alarma para detectar uso de clave filtrada."""
-        # Crear alarma de CloudWatch para eventos de sts:GetCallerIdentity con error.
-        logger.info("Alarma de clave filtrada creada (run %s)", run_id)
-
-    def _aplicar_alarma_escalada(self, run_id: str) -> None:
-        """ALARMA_ESCALADA: CloudWatch alarma para detectar intentos de escalada."""
-        logger.info("Alarma de escalada creada (run %s)", run_id)

@@ -15,7 +15,7 @@ from typing import Any
 
 from src.domain.entities.decision import Veredicto, VeredictoResultado
 from src.domain.entities.hallazgo import Hallazgo, Hipotesis
-from src.domain.entities.run import Run, RunStatus
+from src.domain.entities.run import Run, RunMode, RunStatus
 from src.domain.ports.log_query_port import LogQueryPort, ResultadoConsulta
 from src.domain.ports.reasoning_engine import ReasoningEngine
 from src.domain.ports.run_repository import RunRepository
@@ -53,8 +53,10 @@ class InvestigarIncidente:
         run_repository: RunRepository,
         log_query: LogQueryPort,
         reasoning_engine: ReasoningEngine,
+        replay_s3_path: str = "",
     ) -> None:
         self._repo = run_repository
+        self._replay_s3_path = replay_s3_path
         self._logs = log_query
         self._llm = reasoning_engine
 
@@ -69,13 +71,21 @@ class InvestigarIncidente:
         if run is None:
             raise RunNotFoundError(run_id)
 
-        # 1. Consultar CloudTrail.
-        resultado: ResultadoConsulta = self._logs.query_cloudtrail(
-            run_id,
-            start_time or "",
-            end_time or "",
-            timeout_seconds,
-        )
+        run.status = RunStatus.INVESTIGATING
+        run.updated_at = datetime.now(timezone.utc)
+        self._repo.save_run(run)
+
+        # 1. Consultar CloudTrail: en replay, el dataset grabado (D11).
+        resultado: ResultadoConsulta
+        if run.mode == RunMode.REPLAY:
+            resultado = self._logs.query_replay_dataset(self._replay_s3_path)
+        else:
+            resultado = self._logs.query_cloudtrail(
+                run_id,
+                start_time or run.created_at.strftime("%Y-%m-%dT%H:%M:%SZ"),
+                end_time or "",
+                timeout_seconds,
+            )
 
         # 2. Construir hallazgos a partir de los eventos.
         hallazgos: list[Hallazgo] = []
@@ -101,10 +111,10 @@ class InvestigarIncidente:
         hipotesis = self._generar_hipotesis(run_id, hallazgos, timeline, iocs)
 
         # 7. Generar veredicto (LLM con fallback calculado).
-        veredicto = self._generar_veredicto(run_id, hallazgos, hipotesis, iocs)
+        fallidos = {str(e.get("eventID", "")) for e in resultado.eventos if e.get("errorCode") or e.get("errorcode")}
+        veredicto = self._generar_veredicto(run_id, hallazgos, hipotesis, iocs, fallidos)
 
         # 8. Actualizar el run.
-        run.status = RunStatus.INVESTIGATING
         run.veredicto = veredicto
         run.recursos_tocados = radio_explosion
         run.iocs = iocs
@@ -136,7 +146,7 @@ class InvestigarIncidente:
         access_key_id: str | None = None
         user_identity = evento.get("userIdentity", {})
         if isinstance(user_identity, dict):
-            access_key_id = user_identity.get("accessKeyId")
+            access_key_id = user_identity.get("accessKeyId") or user_identity.get("accesskeyid")
 
         # Extraer recursos.
         recursos: list[str] = []
@@ -275,6 +285,7 @@ class InvestigarIncidente:
         hallazgos: list[Hallazgo],
         hipotesis: list[Hipotesis],
         iocs: dict[str, list[str]],
+        fallidos: set[str],
     ) -> Veredicto | None:
         tecnicas_detectadas = sorted({h.tecnica_mitre for h in hallazgos if h.tecnica_mitre != "desconocida"})
         evento_ids = [h.event_id for h in hallazgos]
@@ -302,11 +313,27 @@ class InvestigarIncidente:
                 severidad=data.get("severidad", "bajo"),
                 resumen=data.get("resumen", "Sin veredicto disponible"),
                 tecnicas=data.get("tecnicas", tecnicas_detectadas),
-                evidencia_event_ids=data.get("evidencia_event_ids", evento_ids),
+                # D21: se descartan los eventIDs que no estén en los registros.
+                evidencia_event_ids=[
+                    e for e in data.get("evidencia_event_ids", evento_ids) if e in evento_ids
+                ],
             )
         except Exception:
             logger.exception("LLM falló generando veredicto")
             # Veredicto calculado desde los hallazgos.
+            # Una lectura de datos o de usuarios que AWS no rechazó es un compromiso.
+            logrados = [
+                h for h in hallazgos
+                if h.event_id not in fallidos and h.tecnica_mitre not in ("desconocida", "T1078.004")
+            ]
+            if logrados:
+                return Veredicto(
+                    resultado=VeredictoResultado.COMPROMISO_CONFIRMADO,
+                    severidad="alto",
+                    resumen=f"{len(logrados)} acciones del atacante terminaron sin error en los registros.",
+                    tecnicas=sorted({h.tecnica_mitre for h in logrados}),
+                    evidencia_event_ids=[h.event_id for h in logrados],
+                )
             if tecnicas_detectadas:
                 return Veredicto(
                     resultado=VeredictoResultado.INTENTO_BLOQUEADO,

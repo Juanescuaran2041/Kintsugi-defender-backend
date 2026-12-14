@@ -93,9 +93,9 @@ Las tareas se reparten por **grupos con carriles paralelos**, no por días. G0 d
 
 ## G3 — Infraestructura (un solo stack)
 
-- [ ] 3.1 Laboratorio: bucket señuelo, usuario IAM + boundary, access key en Secrets Manager, CloudTrail con **data events del bucket señuelo** (sin ellos T1530 no aparece), Athena, SSM, Budgets — _R1.1, R1.4, R1.5, R2.4, R12.3_
-- [ ] 3.2 Datos: cuatro tablas DynamoDB y bucket de evidencia con Object Lock — _R5.1, R5.3_
-- [ ] 3.3 App: Lambdas (Python 3.12, timeout > polling), Step Functions (D4), HTTP API con CORS — _R1.3, R10.1, R10.4_
+- [x] 3.1 Laboratorio: bucket señuelo, usuario IAM + boundary, access key en Secrets Manager, CloudTrail con **data events del bucket señuelo** (sin ellos T1530 no aparece), Athena, SSM, Budgets — _R1.1, R1.4, R1.5, R2.4, R12.3_
+- [x] 3.2 Datos: DynamoDB (una sola tabla) y bucket de evidencia con Object Lock — _R5.1, R5.3_
+- [x] 3.3 App: Lambdas (Python 3.12, timeout > polling), Step Functions (D4), HTTP API con CORS — _R1.3, R10.1, R10.4_
 
 ## G4 — Handlers y orquestación
 
@@ -106,16 +106,16 @@ Las tareas se reparten por **grupos con carriles paralelos**, no por días. G0 d
 ## G5 — Replay, despliegue y extremo a extremo
 
 - [x] 5.1 `tests/fixtures/cloudtrail_replay.json` en formato CloudTrail con las cinco técnicas, cargado en S3 para Athena — _R3.4, R11.2_
-- [ ] 5.2 `cdk synth` y `cdk deploy` en la cuenta lab (pedir confirmación: crea recursos con costo) — _R1.1_
-- [ ] 5.3 Run completo en `replay` contra la API desplegada, con el dashboard — _R10.6_
+- [x] 5.2 `cdk synth` y `cdk deploy` en la cuenta lab (pedir confirmación: crea recursos con costo) — _R1.1_
+- [x] 5.3 Run completo en `replay` contra la API desplegada, con el dashboard — _R10.6_
 - [ ] 5.4 *Si sobra tiempo:* run completo en `live` — _R11.1_
 
 ## G6 — Documentación y limpieza
 
 - [x] 6.1 `docs/api.md` (copiar el contrato de design.md) y `docs/scoring-formula.md` (D13) — _R9.3, R10.1_
-- [x] 6.2 `scripts/teardown.sh` y `teardown.ps1`: vaciar con `BypassGovernanceRetention`, borrar access keys, luego `cdk destroy` — _R1.2, R12.4_
+- [x] 6.2 `scripts/teardown.py`: vaciar con `BypassGovernanceRetention`, borrar access keys, luego `cdk destroy` — _R1.2, R12.4_
 - [x] 6.3 `README.md`: despliegue, variables, limpieza. El token del jurado va **solo en el formulario de entrega**, nunca en el repo — _R1_
-- [ ] 6.4 Diagrama de arquitectura y para qué se usa cada servicio AWS (35% de la nota)
+- [x] 6.4 Diagrama de arquitectura y para qué se usa cada servicio AWS (35% de la nota)
 - [ ] 6.5 Video **de máximo 5 min** (apuntar a 4:30; pasarse descalifica): problema e impacto, arquitectura AWS, demo en vivo, qué tiene de nuevo
 - [ ] 6.6 Entregar: repo público, enlace de la demo, video, integrantes que contribuyeron
 
