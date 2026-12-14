@@ -108,13 +108,14 @@ def test_query_cloudtrail_filtra_por_ventana_de_tiempo():
     assert "eventtime <= '2026-01-01T01:00:00Z'" in sql
 
 
-def test_query_cloudtrail_sin_ventana_no_filtra():
-    """Sin start_time/end_time la consulta no lleva WHERE."""
+def test_query_cloudtrail_sin_ventana_filtra_solo_el_senuelo():
+    """Sin start_time/end_time solo se filtra por el usuario señuelo."""
     query = _make()
     query.query_cloudtrail("r1", "", "", 10)
 
     sql = query._client.start_query_execution.call_args.kwargs["QueryString"]
-    assert "WHERE" not in sql
+    assert "eventtime" not in sql
+    assert "useridentity LIKE '%" in sql
 
 
 def test_query_cloudtrail_usa_workgroup_y_database():
@@ -257,3 +258,18 @@ if __name__ == "__main__":
     import sys
 
     sys.exit(pytest.main([__file__, "-v"]))
+
+
+def test_query_cloudtrail_reintenta_hasta_que_lleguen_los_eventos():
+    """CloudTrail entrega tarde: se reconsulta hasta ver los eventos esperados."""
+    paginas = [_pagina(["eventname"], []), _pagina(["eventname"], [["ListUsers"], ["GetObject"]])]
+    esperas: list[float] = []
+    query = AthenaLogQuery(
+        _make_config(), client=_cliente(["SUCCEEDED"], paginas),
+        clock=lambda: 0.0, sleep=esperas.append, eventos_esperados=2,
+    )
+
+    resultado = query.query_cloudtrail("r1", "", "", 60)
+
+    assert len(resultado.eventos) == 2
+    assert esperas == [30]

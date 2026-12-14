@@ -49,6 +49,13 @@ _BASE = (
 )
 
 
+# La persona aprueba lo que de verdad se ejecuta: estos textos no los escribe el modelo.
+_APLICADO = {accion: (tipo, descripcion, cambio) for accion, tipo, _, _, descripcion, cambio in _BASE}
+_APLICADO["alarma_clave_filtrada"] = (
+    "alarma", "Alarmar el uso de la clave filtrada", {"eventName": "GetCallerIdentity"},
+)
+
+
 def _recomendaciones_base(hallazgos: list[Hallazgo]) -> list[dict[str, Any]]:
     """Recomendaciones del catálogo para las técnicas observadas (todas si no hay registros)."""
     vistas = {h.tecnica_mitre for h in hallazgos}
@@ -103,6 +110,8 @@ class GenerarRecomendacion:
 
         recomendaciones: list[Recomendacion] = []
         for i, rec_data in enumerate(recomendaciones_llm[:5]):
+            if any(r.accion.value == rec_data.get("accion") for r in recomendaciones):
+                continue
             try:
                 rec = self._construir_recomendacion(run_id, i + 1, rec_data, hallazgos)
                 recomendaciones.append(rec)
@@ -216,14 +225,16 @@ class GenerarRecomendacion:
             h.hallazgo_id for h in hallazgos if h.event_id in evidencia_ids
         ]
 
+        tipo_str, descripcion, cambio = _APLICADO[accion_str]
+
         return Recomendacion(
             rec_id=f"rec-{index}",
             run_id=run_id,
             tipo=TipoRecomendacion(tipo_str),
-            descripcion=str(data.get("descripcion", "")),
+            descripcion=descripcion,
             justificacion=str(data.get("justificacion", "")),
             evidencia_event_ids=evidencia_ids,
-            cambio_concreto=_como_texto(data.get("cambio_concreto", "")),
+            cambio_concreto=_como_texto(cambio),
             nivel_riesgo=NivelRiesgo(nivel_str),
             accion=AccionRemediacion(accion_str),
             hallazgo_ids=hallazgo_ids,

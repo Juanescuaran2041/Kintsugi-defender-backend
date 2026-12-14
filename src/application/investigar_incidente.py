@@ -301,13 +301,24 @@ class InvestigarIncidente:
             f"Técnicas detectadas: {', '.join(tecnicas_detectadas) if tecnicas_detectadas else '(ninguna)'}\n"
             f"Número de hallazgos: {len(hallazgos)}\n"
             f"IOCs: {json.dumps(iocs)}\n"
-            f"Event IDs: {evento_ids}\n"
+            "Eventos del usuario señuelo (un evento sin ERROR tuvo éxito):\n"
+            + "".join(
+                f"- {h.event_id} {h.event_name} ({h.tecnica_mitre})"
+                f"{' ERROR' if h.event_id in fallidos else ''}\n"
+                for h in hallazgos[:20]
+            ) +
             "Determina el veredicto del incidente."
         )
 
         try:
             respuesta = self._llm.invoke(system_prompt, user_message, 1024)
             data = json.loads(respuesta)
+            logro = any(
+                h.event_id not in fallidos and h.tecnica_mitre not in ("desconocida", "T1078.004")
+                for h in hallazgos
+            )
+            if logro and data.get("resultado") != "compromiso_confirmado":
+                raise ValueError("el veredicto del modelo contradice los registros")
             return Veredicto(
                 resultado=VeredictoResultado(data.get("resultado", "sin_evidencia")),
                 severidad=data.get("severidad", "bajo"),

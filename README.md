@@ -45,6 +45,8 @@ flowchart LR
 | T1530 | Leer datos de S3 |
 | T1098.001 | Escalar privilegios |
 
+> **Para probar la demo:** hay un solo laboratorio, así que lanza **un run a la vez** y espera a que termine antes de crear otro.
+
 ## Arquitectura
 
 ```mermaid
@@ -84,7 +86,7 @@ flowchart TB
 
 El código sigue una arquitectura hexagonal: el dominio y los casos de uso no dependen de AWS.
 
-**Si Bedrock no responde**, el ciclo no se detiene: el atacante sigue el orden del catálogo, el veredicto se calcula con los registros y las recomendaciones salen del catálogo. La consola marca esos pasos. En la cuenta de la demo Bedrock aún no tiene acceso ni cuota, así que hoy corre así.
+**Si Bedrock no responde**, el ciclo no se detiene: el atacante sigue el orden del catálogo, el veredicto se calcula con los registros y las recomendaciones salen del catálogo. La consola marca esos pasos. La cuenta de la demo es nueva y AWS aún la está verificando, así que hoy el razonamiento lo hace el modelo de respaldo (`gpt-oss-120b` en Groq); Bedrock se intenta primero en cada llamada.
 
 ## Estado
 
@@ -93,7 +95,7 @@ El código sigue una arquitectura hexagonal: el dominio y los casos de uso no de
 | Dominio, casos de uso y adaptadores AWS | ✅ Lista |
 | Infraestructura y despliegue | ✅ Lista |
 | Ciclo completo en modo `replay` | ✅ Probado contra AWS |
-| Modo `live` | ⚠️ Sin probar |
+| Modo `live` (registros reales de CloudTrail, tarda unos 5 min en investigar) | ✅ Probado contra AWS |
 
 ## Desarrollo
 
@@ -117,6 +119,17 @@ npx aws-cdk@2 deploy -c web_dist=..\Kintsugi-defender-frontend\dist
 ```
 
 Sin `web_dist` no se publica el dashboard (y se borra si ya estaba). Otros contextos: `-c simulated_lab=1` (no toca IAM real) y `-c budget_email=<correo>`. Para usar Claude en Bedrock hay que enviar antes el formulario de casos de uso de Anthropic en la consola y tener cuota de tokens en la región del modelo (`us-west-2`).
+
+### Modelo de respaldo
+
+Si Bedrock no está disponible (por ejemplo, mientras AWS verifica una cuenta nueva), se puede conectar un API compatible con OpenAI sin redesplegar:
+
+```powershell
+$env:AWS_PROFILE = "<perfil de la cuenta de laboratorio>"
+python scripts/set_llm.py deepseek   # o kimi, groq, openrouter, huggingface; off para quitarlo
+```
+
+Bedrock se intenta siempre primero, así que vuelve a usarse solo cuando responda. Al proveedor externo se le envían los datos del laboratorio señuelo, con el número de cuenta ocultado.
 
 El token de operador se lee con:
 

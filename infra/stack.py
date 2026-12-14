@@ -103,10 +103,11 @@ class KintsugiStack(Stack):
             "DECOY_USER_NAME": USUARIO_SENUELO,
             "CLOUDTRAIL_POLL_TIMEOUT_SECONDS": "300",
             "SIMULATED_LAB": "1" if simulado else "0",
+            "LLM_SECRET_ID": "kintsugi/llm",
         }
         codigo = lambda_.Code.from_asset(str(RAIZ), exclude=["*", "!src", "!src/**", "**/__pycache__"])
 
-        tarea = self._funcion("Tarea", "src.adapters.inbound.lambdas.task", codigo, entorno, Duration.minutes(10))
+        tarea = self._funcion("Tarea", "src.adapters.inbound.lambdas.task", codigo, entorno, Duration.minutes(15))
         api_fn = self._funcion("Api", "src.adapters.inbound.lambdas.api", codigo, entorno, Duration.seconds(29))
 
         maquina = self._flujo(tarea)
@@ -123,6 +124,12 @@ class KintsugiStack(Stack):
             kill_switch.grant_read(fn)
             kill_switch.grant_write(fn)
         token.grant_read(api_fn)
+        # Vacío hasta que scripts/set_llm.py guarde un proveedor de respaldo.
+        llm = secretsmanager.Secret(
+            self, "LlmExterno", secret_name="kintsugi/llm",
+            secret_string_value=SecretValue.unsafe_plain_text("{}"),
+        )
+        llm.grant_read(tarea)
         clave_senuelo.grant_read(tarea)
         self._permisos_tarea(tarea, datos, rastro)
 
@@ -219,7 +226,7 @@ class KintsugiStack(Stack):
             "cloudtrail_replay": (f"s3://{datos.bucket_name}/replay/", json_serde, texto),
             "cloudtrail_logs": (
                 f"s3://{rastro.bucket_name}/AWSLogs/{self.account}/CloudTrail/",
-                "org.apache.hive.hcatalog.data.JsonSerDe",
+                "org.openx.data.jsonserde.JsonSerDe",
                 "com.amazon.emr.cloudtrail.CloudTrailInputFormat",
             ),
         }

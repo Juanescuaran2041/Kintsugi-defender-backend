@@ -8,16 +8,19 @@ from __future__ import annotations
 import hmac
 import json
 import logging
+import os
 from functools import lru_cache
 from typing import Any
 
 import boto3
+from botocore.config import Config as BotoConfig
 from botocore.exceptions import ClientError
 
 from src.adapters.inbound.api_handler import ApiHandler
 from src.adapters.inbound.task_handler import TaskHandler
 from src.adapters.outbound.athena_log_query import AthenaLogQuery
 from src.adapters.outbound.bedrock_reasoning import BedrockReasoning
+from src.adapters.outbound.external_llm import ConRespaldo
 from src.adapters.outbound.boto3_attack_tools import Boto3AttackTools
 from src.adapters.outbound.dynamo_run_repository import DynamoRunRepository
 from src.adapters.outbound.s3_evidence_store import S3EvidenceStore
@@ -26,6 +29,18 @@ from src.adapters.outbound.ssm_kill_switch import SSMKillSwitch
 from src.shared.config import Config
 
 logging.getLogger().setLevel(logging.INFO)
+
+
+def _llm(config):
+    """Bedrock, con el proveedor externo de ``LLM_SECRET_ID`` como respaldo."""
+    cliente = boto3.client(
+        "bedrock-runtime", region_name=config.bedrock_region,
+        config=BotoConfig(retries={"max_attempts": 1}),
+    )
+    secreto = os.environ.get("LLM_SECRET_ID")
+    if secreto:
+        cliente = ConRespaldo(cliente, boto3.client("secretsmanager"), secreto)
+    return BedrockReasoning(config, client=cliente)
 
 
 @lru_cache(maxsize=None)
@@ -40,8 +55,8 @@ def _adaptadores() -> dict[str, Any]:
         "lab": lab,
         "kill_switch": SSMKillSwitch(config),
         "evidence": S3EvidenceStore(config),
-        "llm": BedrockReasoning(config),
-        "logs": AthenaLogQuery(config),
+        "llm": _llm(config),
+        "logs": AthenaLogQuery(config, eventos_esperados=5),  # catálogo: 5 técnicas
     }
 
 
