@@ -103,6 +103,7 @@ class KintsugiStack(Stack):
             "DECOY_USER_NAME": USUARIO_SENUELO,
             "CLOUDTRAIL_POLL_TIMEOUT_SECONDS": "300",
             "SIMULATED_LAB": "1" if simulado else "0",
+            "LLM_SECRET_ID": "kintsugi/llm",
         }
         codigo = lambda_.Code.from_asset(str(RAIZ), exclude=["*", "!src", "!src/**", "**/__pycache__"])
 
@@ -123,6 +124,12 @@ class KintsugiStack(Stack):
             kill_switch.grant_read(fn)
             kill_switch.grant_write(fn)
         token.grant_read(api_fn)
+        # Vacío hasta que scripts/set_llm.py guarde un proveedor de respaldo.
+        llm = secretsmanager.Secret(
+            self, "LlmExterno", secret_name="kintsugi/llm",
+            secret_string_value=SecretValue.unsafe_plain_text("{}"),
+        )
+        llm.grant_read(tarea)
         clave_senuelo.grant_read(tarea)
         self._permisos_tarea(tarea, datos, rastro)
 

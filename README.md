@@ -118,6 +118,17 @@ npx aws-cdk@2 deploy -c web_dist=..\Kintsugi-defender-frontend\dist
 
 Sin `web_dist` no se publica el dashboard (y se borra si ya estaba). Otros contextos: `-c simulated_lab=1` (no toca IAM real) y `-c budget_email=<correo>`. Para usar Claude en Bedrock hay que enviar antes el formulario de casos de uso de Anthropic en la consola y tener cuota de tokens en la región del modelo (`us-west-2`).
 
+### Modelo de respaldo
+
+Si Bedrock no está disponible (por ejemplo, mientras AWS verifica una cuenta nueva), se puede conectar un API compatible con OpenAI sin redesplegar:
+
+```powershell
+$env:AWS_PROFILE = "<perfil de la cuenta de laboratorio>"
+python scripts/set_llm.py deepseek   # o kimi, groq, openrouter, huggingface; off para quitarlo
+```
+
+Bedrock se intenta siempre primero, así que vuelve a usarse solo cuando responda. Al proveedor externo se le envían los datos del laboratorio señuelo, con el número de cuenta ocultado.
+
 El token de operador se lee con:
 
 ```powershell
