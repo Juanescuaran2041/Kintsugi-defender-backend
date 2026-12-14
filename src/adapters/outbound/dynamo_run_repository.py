@@ -17,10 +17,12 @@ append-only y nunca sobrescribir una entrada existente.
 
 from __future__ import annotations
 
-import json
+from dataclasses import fields, is_dataclass
 from datetime import datetime, timezone
 from decimal import Decimal
-from typing import Any
+from enum import Enum
+from types import UnionType
+from typing import Any, Union, get_args, get_origin, get_type_hints
 
 import boto3
 from boto3.dynamodb.types import TypeDeserializer, TypeSerializer
@@ -73,83 +75,49 @@ def _entity_to_item(entity: Any) -> dict[str, Any]:
     return {k: _to_dynamodb(v) for k, v in data.items()}
 
 
-def _dataclass_to_dict(obj: Any) -> dict[str, Any]:
-    """Convierte un dataclass (anidado) a dict plano, serializando datetime y Enum."""
-    if obj is None:
-        return None
+def _dataclass_to_dict(obj: Any) -> Any:
+    """Valores que TypeSerializer acepta: sin datetime, Enum ni float."""
     if isinstance(obj, datetime):
         return obj.isoformat()
-    if isinstance(obj, Decimal):
-        return float(obj)
     if isinstance(obj, Enum):
         return obj.value
+    if isinstance(obj, float):
+        return Decimal(str(obj))
+    if is_dataclass(obj):
+        return {f.name: _dataclass_to_dict(getattr(obj, f.name)) for f in fields(obj)}
     if isinstance(obj, dict):
-        return {k: _dataclass_to_dict(v) for k, v in obj.items()}
-    if isinstance(obj, (list, tuple)):
+        return {_dataclass_to_dict(k): _dataclass_to_dict(v) for k, v in obj.items()}
+    if isinstance(obj, (list, tuple, set)):
         return [_dataclass_to_dict(v) for v in obj]
-    if hasattr(obj, "__dataclass_fields__"):
-        result: dict[str, Any] = {}
-        for field_name in obj.__dataclass_fields__:
-            result[field_name] = _dataclass_to_dict(getattr(obj, field_name))
-        return result
     return obj
 
 
 def _dict_to_dataclass(cls: Any, data: dict[str, Any]) -> Any:
-    """Reconstruye un dataclass desde un dict plano."""
-    if data is None:
-        return None
-    field_types = cls.__dataclass_fields__
-    kwargs: dict[str, Any] = {}
-    for field_name, field_def in field_types.items():
-        if field_name not in data:
-            continue
-        value = data[field_name]
-        field_type = field_def.type
-        kwargs[field_name] = _deserialize_field(value, field_type)
-    return cls(**kwargs)
+    """Reconstruye un dataclass (y los anidados) desde un dict plano."""
+    hints = get_type_hints(cls)
+    return cls(**{k: _deserialize_field(v, hints[k]) for k, v in data.items() if k in hints})
 
 
-def _deserialize_field(value: Any, field_type: Any) -> Any:
-    """Deserializa un campo individual según su anotación de tipo."""
+def _deserialize_field(value: Any, tp: Any) -> Any:
+    """Deserializa un valor según su anotación de tipo."""
     if value is None:
         return None
-
-    # datetime
-    if field_type is datetime or str(field_type).endswith("datetime"):
-        if isinstance(value, str):
-            return datetime.fromisoformat(value)
-        return value
-
-    # Enum
-    if isinstance(field_type, type) and issubclass(field_type, Enum):
-        return field_type(value)
-
-    # list[X] o Optional[list[X]]
-    origin = getattr(field_type, "__origin__", None)
+    origin = get_origin(tp)
+    if origin in (Union, UnionType):
+        return _deserialize_field(value, next(a for a in get_args(tp) if a is not type(None)))
     if origin is list:
-        inner = field_type.__args__[0]
-        return [_deserialize_field(v, inner) for v in value]
-
-    # dict[str, X]
+        return [_deserialize_field(v, get_args(tp)[0]) for v in value]
     if origin is dict:
-        inner = field_type.__args__[1]
-        return {k: _deserialize_field(v, inner) for k, v in value.items()}
-
-    # Optional[X]
-    if origin is not None and (
-        str(origin).startswith("typing.Optional")
-        or str(origin).startswith("typing.Union")
-    ):
-        args = [a for a in field_type.__args__ if a is not type(None)]
-        if args:
-            return _deserialize_field(value, args[0])
-        return value
-
+        return {k: _deserialize_field(v, get_args(tp)[1]) for k, v in value.items()}
+    if tp is datetime:
+        return datetime.fromisoformat(value) if isinstance(value, str) else value
+    if isinstance(tp, type) and issubclass(tp, Enum):
+        return tp(value)
+    if is_dataclass(tp):
+        return _dict_to_dataclass(tp, value)
+    if tp in (int, float):
+        return tp(value)
     return value
-
-
-from enum import Enum  # noqa: E402  (se usa arriba)
 
 
 class DynamoRunRepository(RunRepository):
