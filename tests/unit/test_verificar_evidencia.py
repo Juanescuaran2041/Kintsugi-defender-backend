@@ -91,3 +91,14 @@ def test_custodia_sellado_y_verificado_orden():
     sealed_idx = next(i for i, c in enumerate(custody) if c.action == AccionCustodia.SEALED)
     verificado_idx = next(i for i, c in enumerate(custody) if c.action == AccionCustodia.VERIFIED)
     assert sealed_idx < verificado_idx  # SEALED antes que VERIFIED
+
+
+def test_detecta_evidencia_alterada_despues_de_sellar():
+    repo = _make_repo(_make_run())
+    store = fakes.FakeEvidenceStore()
+    use_case = VerificarEvidencia(repo, store)
+    sellada = use_case.ejecutar("r1", sellar=True)
+
+    store.objects[sellada.evidencia.s3_key] = b"alterada"
+
+    assert use_case.ejecutar("r1").integridad == "alterada"

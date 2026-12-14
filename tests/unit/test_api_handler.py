@@ -16,6 +16,8 @@ from unittest.mock import MagicMock
 
 import pytest
 
+from src.application.calcular_puntaje import CalcularPuntaje
+
 from src.adapters.inbound.api_handler import ApiHandler
 from src.application.aprobar_recomendacion import (
     RecomendacionYaDecididaError,
@@ -490,6 +492,7 @@ def test_get_score_listo_200():
     run.recursos_tocados = ["arn:s3"]
     run.segundos_deteccion = 60.0
     handler._repo.save_run(run)
+    CalcularPuntaje(handler._repo).ejecutar(run.run_id)
 
     resp = handler.lambda_handler(_event("GET", f"/runs/{run.run_id}/score"), None)
 

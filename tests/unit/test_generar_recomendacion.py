@@ -104,7 +104,7 @@ def test_genera_recomendaciones_validas_ordenadas_por_riesgo():
     assert result.recomendaciones[1].nivel_riesgo == NivelRiesgo.BAJO
     assert result.recomendaciones[0].accion == AccionRemediacion.DENEGAR_LECTURA_SENUELO
     assert result.recomendaciones[1].accion == AccionRemediacion.ALARMA_ESCALADA
-    assert result.run.status == RunStatus.AWAITING_APPROVAL
+    assert result.run.status == RunStatus.INVESTIGATING
 
     # Verificar que se guardaron en el repo
     guardadas = repo.list_recomendaciones("r1")
@@ -120,15 +120,16 @@ def test_run_no_encontrado_lanza_error():
         use_case.ejecutar("inexistente")
 
 
-def test_llm_fallo_retorna_lista_vacia():
-    """Si el LLM falla, no se generan recomendaciones."""
+def test_llm_fallo_usa_el_catalogo():
+    """Sin modelo, las recomendaciones salen del catálogo: el flujo no se queda sin qué aprobar."""
     repo = _make_repo(_make_run())
     llm = fakes.FakeReasoningEngine(error=RuntimeError("LLM caído"))
     use_case = GenerarRecomendacion(repo, llm)
 
     result = use_case.ejecutar("r1")
 
-    assert len(result.recomendaciones) == 0
+    assert result.recomendaciones
+    assert all(r.justificacion.startswith("Regla del catálogo") for r in result.recomendaciones)
 
 
 def test_recomendacion_tipo_invalido_es_rechazada():
@@ -182,7 +183,8 @@ def test_recomendacion_accion_invalida_es_rechazada():
 
     result = use_case.ejecutar("r1")
 
-    assert len(result.recomendaciones) == 0
+    assert result.recomendaciones
+    assert all(r.justificacion.startswith("Regla del catálogo") for r in result.recomendaciones)
 
 
 def test_recomendacion_nivel_invalido_es_rechazada():
@@ -204,7 +206,8 @@ def test_recomendacion_nivel_invalido_es_rechazada():
 
     result = use_case.ejecutar("r1")
 
-    assert len(result.recomendaciones) == 0
+    assert result.recomendaciones
+    assert all(r.justificacion.startswith("Regla del catálogo") for r in result.recomendaciones)
 
 
 def test_maximo_5_recomendaciones():

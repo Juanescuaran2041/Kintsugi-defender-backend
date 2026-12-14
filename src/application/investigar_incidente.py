@@ -15,7 +15,7 @@ from typing import Any
 
 from src.domain.entities.decision import Veredicto, VeredictoResultado
 from src.domain.entities.hallazgo import Hallazgo, Hipotesis
-from src.domain.entities.run import Run, RunStatus
+from src.domain.entities.run import Run, RunMode, RunStatus
 from src.domain.ports.log_query_port import LogQueryPort, ResultadoConsulta
 from src.domain.ports.reasoning_engine import ReasoningEngine
 from src.domain.ports.run_repository import RunRepository
@@ -53,8 +53,10 @@ class InvestigarIncidente:
         run_repository: RunRepository,
         log_query: LogQueryPort,
         reasoning_engine: ReasoningEngine,
+        replay_s3_path: str = "",
     ) -> None:
         self._repo = run_repository
+        self._replay_s3_path = replay_s3_path
         self._logs = log_query
         self._llm = reasoning_engine
 
@@ -69,13 +71,21 @@ class InvestigarIncidente:
         if run is None:
             raise RunNotFoundError(run_id)
 
-        # 1. Consultar CloudTrail.
-        resultado: ResultadoConsulta = self._logs.query_cloudtrail(
-            run_id,
-            start_time or "",
-            end_time or "",
-            timeout_seconds,
-        )
+        run.status = RunStatus.INVESTIGATING
+        run.updated_at = datetime.now(timezone.utc)
+        self._repo.save_run(run)
+
+        # 1. Consultar CloudTrail: en replay, el dataset grabado (D11).
+        resultado: ResultadoConsulta
+        if run.mode == RunMode.REPLAY:
+            resultado = self._logs.query_replay_dataset(self._replay_s3_path)
+        else:
+            resultado = self._logs.query_cloudtrail(
+                run_id,
+                start_time or run.created_at.strftime("%Y-%m-%dT%H:%M:%SZ"),
+                end_time or "",
+                timeout_seconds,
+            )
 
         # 2. Construir hallazgos a partir de los eventos.
         hallazgos: list[Hallazgo] = []
@@ -104,7 +114,6 @@ class InvestigarIncidente:
         veredicto = self._generar_veredicto(run_id, hallazgos, hipotesis, iocs)
 
         # 8. Actualizar el run.
-        run.status = RunStatus.INVESTIGATING
         run.veredicto = veredicto
         run.recursos_tocados = radio_explosion
         run.iocs = iocs
@@ -136,7 +145,7 @@ class InvestigarIncidente:
         access_key_id: str | None = None
         user_identity = evento.get("userIdentity", {})
         if isinstance(user_identity, dict):
-            access_key_id = user_identity.get("accessKeyId")
+            access_key_id = user_identity.get("accessKeyId") or user_identity.get("accesskeyid")
 
         # Extraer recursos.
         recursos: list[str] = []
@@ -302,7 +311,10 @@ class InvestigarIncidente:
                 severidad=data.get("severidad", "bajo"),
                 resumen=data.get("resumen", "Sin veredicto disponible"),
                 tecnicas=data.get("tecnicas", tecnicas_detectadas),
-                evidencia_event_ids=data.get("evidencia_event_ids", evento_ids),
+                # D21: se descartan los eventIDs que no estén en los registros.
+                evidencia_event_ids=[
+                    e for e in data.get("evidencia_event_ids", evento_ids) if e in evento_ids
+                ],
             )
         except Exception:
             logger.exception("LLM falló generando veredicto")

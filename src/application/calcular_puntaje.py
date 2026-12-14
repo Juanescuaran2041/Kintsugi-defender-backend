@@ -67,11 +67,7 @@ class CalcularPuntaje:
         # --- Puntaje después (reataque con remediaciones aplicadas) ---
         if tecnicas_reattack:
             cobertura_after = self._calcular_cobertura(tecnicas_reattack)
-            reduccion_after = self._calcular_reduccion(
-                run.recursos_tocados or [],
-                tecnicas_initial,
-                tecnicas_reattack,
-            )
+            reduccion_after = self._calcular_reduccion(tecnicas_initial, tecnicas_reattack)
             deteccion_after = deteccion_before
             score_after = self._promediar(cobertura_after, reduccion_after, deteccion_after)
         else:
@@ -121,30 +117,13 @@ class CalcularPuntaje:
         )
         return (protegidas / TOTAL_TECNICAS) * 100.0
 
-    def _calcular_reduccion(
-        self,
-        recursos_tocados: list[str],
-        tecnicas_initial: list,
-        tecnicas_reattack: list,
-    ) -> float:
-        """1 − recursos_tocados_después ÷ antes."""
-        if not recursos_tocados:
+    def _calcular_reduccion(self, tecnicas_initial: list, tecnicas_reattack: list) -> float:
+        """1 − recursos alcanzados en el reataque ÷ en el ataque inicial (D13)."""
+        antes = {r for t in tecnicas_initial for r in t.recursos}
+        if not antes:
             return 0.0
-        # En la fase initial, todos los recursos que se tocaron son el "antes".
-        recursos_antes = set()
-        for t in tecnicas_initial:
-            recursos_antes.update(t.recursos or [])
-
-        if not recursos_antes:
-            return 0.0
-
-        recursos_despues = set(recursos_tocados)
-        # Recursos que todavía están expuestos después del reataque
-        expuestos = recursos_despues - recursos_antes  # nuevos (no debería pasar)
-        # En realidad: reducción = cuántos de los originales ya no se tocaron
-        restantes = recursos_antes & recursos_despues
-        reduccion = 1.0 - (len(restantes) / len(recursos_antes))
-        return max(0.0, min(1.0, reduccion)) * 100.0
+        despues = {r for t in tecnicas_reattack for r in t.recursos}
+        return max(0.0, 1.0 - len(despues) / len(antes)) * 100.0
 
     def _calcular_deteccion(self, run: Run) -> float:
         """max(0, 1 − segundos_hasta_detectar ÷ timeout)."""

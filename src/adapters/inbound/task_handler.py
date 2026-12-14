@@ -23,7 +23,6 @@ from __future__ import annotations
 
 import json
 import logging
-import secrets
 from dataclasses import asdict, is_dataclass
 from datetime import datetime, timezone
 from typing import Any
@@ -93,8 +92,9 @@ class TaskHandler:
             run_repository, reasoning_engine, attack_tools, kill_switch, config
         )
         self._investigar_incidente = InvestigarIncidente(
-            run_repository, log_query, reasoning_engine
+            run_repository, log_query, reasoning_engine, config.replay_dataset_s3_path
         )
+        self._remediation = remediation_port
         self._generar_recomendacion = GenerarRecomendacion(
             run_repository, reasoning_engine
         )
@@ -168,34 +168,30 @@ class TaskHandler:
     # --- Acciones ----------------------------------------------------------
 
     def _handle_init_run(self, event: dict[str, Any]) -> dict[str, Any]:
-        """Crea el Run, reinicia el kill switch y genera el task_token (D8, D10, D16)."""
+        """Reinicia kill switch y laboratorio; crea el Run si no lo creó la API (D10, D16)."""
         run_id = event["run_id"]
         mode_str = event.get("mode", "live")
         ahora = datetime.now(timezone.utc)
 
         mode = RunMode.LIVE if mode_str == "live" else RunMode.REPLAY
 
-        run = Run(
-            run_id=run_id,
-            mode=mode,
-            status=RunStatus.PENDING,
-            created_at=ahora,
-            updated_at=ahora,
-        )
-        self._repo.save_run(run)
+        if self._repo.get_run(run_id) is None:
+            self._repo.save_run(
+                Run(
+                    run_id=run_id,
+                    mode=mode,
+                    status=RunStatus.PENDING,
+                    created_at=ahora,
+                    updated_at=ahora,
+                )
+            )
 
-        # Reiniciar kill switch y laboratorio para runs anteriores (D10, D16).
         self._kill_switch.deactivate()
-
-        task_token = secrets.token_urlsafe(32)
-        run.task_token = task_token
-        run.updated_at = ahora
-        self._repo.save_run(run)
+        self._remediation.reset()
 
         return self._ok(
             {
                 "run_id": run_id,
-                "task_token": task_token,
                 "status": "pending",
                 "mode": mode_str,
                 "created_at": ahora.isoformat(),
@@ -259,7 +255,11 @@ class TaskHandler:
 
     def _handle_apply(self, event: dict[str, Any]) -> dict[str, Any]:
         run_id = event["run_id"]
-        resultado = self._aplicar_recomendaciones.ejecutar(run_id)
+        try:
+            resultado = self._aplicar_recomendaciones.ejecutar(run_id)
+        except UnapprovedRecommendationError:
+            # Rechazarlo todo es una decisión válida: se reataca sin cambios (R7.4).
+            return self._ok({"run_id": run_id, "aplicadas": []})
         return self._ok(_serializar(resultado))
 
     def _handle_reattack(self, event: dict[str, Any]) -> dict[str, Any]:
@@ -274,7 +274,9 @@ class TaskHandler:
 
     def _handle_seal(self, event: dict[str, Any]) -> dict[str, Any]:
         run_id = event["run_id"]
-        resultado = self._verificar_evidencia.ejecutar(run_id)
+        resultado = self._verificar_evidencia.ejecutar(run_id, sellar=True)
+        resultado.run.status = RunStatus.COMPLETED
+        self._repo.save_run(resultado.run)
         return self._ok(_serializar(resultado))
 
     def _handle_mark_interrupted(self, event: dict[str, Any]) -> dict[str, Any]:
@@ -286,7 +288,8 @@ class TaskHandler:
         if run is None:
             raise RunNotFoundError(run_id)
 
-        run.status = RunStatus.INTERRUPTED
+        status = RunStatus(event.get("status", "interrupted"))
+        run.status = status
         run.interrupted_reason = reason
         run.updated_at = ahora
         self._repo.save_run(run)
@@ -294,7 +297,7 @@ class TaskHandler:
         return self._ok(
             {
                 "run_id": run_id,
-                "status": "interrupted",
+                "status": status.value,
                 "reason": reason,
                 "updated_at": ahora.isoformat(),
             }

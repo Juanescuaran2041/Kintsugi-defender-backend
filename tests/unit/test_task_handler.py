@@ -162,13 +162,13 @@ def test_init_run_crea_run_y_desactiva_killswitch():
     assert body["run_id"] == "r-nuevo"
     assert body["status"] == "pending"
     assert body["mode"] == "replay"
-    assert "task_token" in body and len(body["task_token"]) > 0
+    assert "task_token" not in body  # lo entrega Step Functions en wait_approval
     assert kill_switch.desactivado is True
 
     run = handler._repo.get_run("r-nuevo")
     assert run is not None
     assert run.status == RunStatus.PENDING
-    assert run.task_token == body["task_token"]
+    assert run.task_token is None
 
 
 def test_check_killswitch_retorna_estado():
@@ -300,14 +300,15 @@ def test_score_llama_calcular_puntaje():
     assert body["delta"] is not None
 
 
-def test_apply_sin_aprobadas_lanza_400():
+def test_apply_sin_aprobadas_no_aplica_nada():
+    """Rechazarlo todo no rompe el workflow (R7.4)."""
     handler, _, _, _, _, _ = _make_handler()
     handler._repo.save_run(_run())
 
     resp = handler.lambda_handler({"action": "apply", "run_id": "r-1"}, None)
 
-    assert resp["statusCode"] == 400
-    assert json.loads(resp["body"])["error"] == "VALIDATION_ERROR"
+    assert resp["statusCode"] == 200
+    assert json.loads(resp["body"])["aplicadas"] == []
 
 
 def test_seal_retorna_integridad():
