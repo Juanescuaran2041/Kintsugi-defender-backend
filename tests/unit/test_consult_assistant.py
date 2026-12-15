@@ -12,6 +12,7 @@ from src.domain.entities.recommendation import (
     RemediationAction, RiskLevel, Recommendation, RecommendationType,
 )
 from src.domain.entities.run import Run, RunMode, RunStatus
+from src.domain.entities.attack_technique import AttackTechnique, Phase, TechniqueID, TechniqueStatus
 from src.shared.exceptions import InfrastructureError
 
 
@@ -129,4 +130,31 @@ def test_context_only_summarizes_selected_run(repo_with_run):
     }
     assert context["recommendations"] == {
         "by_type": {"alarma": 1}, "by_status": {"pendiente": 1},
+    }
+
+
+def test_context_carries_the_per_phase_outcomes_and_the_breakdown(repo_with_run):
+    """Without these the model invents the catalog and how the score moved."""
+    run = repo_with_run.get_run("run-001")
+    run.score_breakdown = {"cobertura_before": 40.0, "reduccion_after": 100.0}
+    repo_with_run.save_run(run)
+    repo_with_run.save_technique("run-001", AttackTechnique(
+        technique_id=TechniqueID.T1530, name="SECRET", description="SECRET",
+        status=TechniqueStatus.SUCCESS, phase=Phase.INITIAL, explanation="SECRET",
+    ))
+    repo_with_run.save_technique("run-001", AttackTechnique(
+        technique_id=TechniqueID.T1530, name="SECRET", description="SECRET",
+        status=TechniqueStatus.BLOCKED, phase=Phase.REATTACK, explanation="SECRET",
+    ))
+
+    chat = fakes.FakeChatEngine(response="ok")
+    ConsultAssistant(repo_with_run, chat).execute("run-001", "Why did the score move?")
+
+    raw = chat.calls[0][0]
+    assert "SECRET" not in raw  # the model's own prose still never travels
+    context = json.loads(raw)
+    assert context["score_breakdown"] == {"cobertura_before": 40.0, "reduccion_after": 100.0}
+    assert context["techniques"] == {
+        "initial": {"T1530": {"name": "Read data from S3", "outcome": "success"}},
+        "reattack": {"T1530": {"name": "Read data from S3", "outcome": "blocked"}},
     }

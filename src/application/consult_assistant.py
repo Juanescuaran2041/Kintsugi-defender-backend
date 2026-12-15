@@ -11,10 +11,12 @@ from __future__ import annotations
 import json
 from collections import Counter
 
-from src.domain.entities.attack_technique import TechniqueID
+from src.domain.entities.attack_technique import CATALOG, AttackTechnique, Phase, TechniqueID
 from src.domain.entities.finding import Finding
 from src.domain.entities.recommendation import Recommendation, RiskLevel
 from src.domain.entities.run import Run
+
+_TECHNIQUE_NAMES = {technique.value: name for technique, name, _ in CATALOG}
 from src.domain.ports.chat_engine import ChatEngine
 from src.domain.ports.run_repository import RunRepository
 from src.shared.exceptions import RunNotFoundError
@@ -38,12 +40,16 @@ class ConsultAssistant:
             run,
             self._repo.list_findings(run_id),
             self._repo.list_recommendations(run_id),
+            {phase.value: self._repo.list_techniques(run_id, phase) for phase in Phase},
         )
         return self._chat.respond(context, question, history)
 
     @staticmethod
     def build_context(
-        run: Run, findings: list[Finding], recommendations: list[Recommendation]
+        run: Run,
+        findings: list[Finding],
+        recommendations: list[Recommendation],
+        techniques: dict[str, list[AttackTechnique]] | None = None,
     ) -> str:
         """Aggregates the run into the JSON the model is allowed to see.
 
@@ -60,6 +66,19 @@ class ConsultAssistant:
             "status": run.status.value,
             "score_before": run.score_before,
             "score_after": run.score_after,
+            "score_breakdown": run.score_breakdown,
+            # What each technique did in each phase: without this the model
+            # invents both the catalog and how the score moved.
+            "techniques": {
+                phase: {
+                    technique.technique_id.value: {
+                        "name": _TECHNIQUE_NAMES.get(technique.technique_id.value, "unknown"),
+                        "outcome": technique.status.value,
+                    }
+                    for technique in phase_techniques
+                }
+                for phase, phase_techniques in (techniques or {}).items()
+            },
             "verdict": {
                 "result": verdict.result.value,
                 "severity": verdict.severity if verdict.severity in valid_severities else None,
