@@ -91,10 +91,17 @@ def _resume(task_token: str) -> None:
 @lru_cache(maxsize=None)
 def _api_handler() -> ApiHandler:
     a = _adapters()
-    client = boto3.client(
+    # The chat answers inside a 29s request, so both hops are kept short:
+    # 4s for Bedrock, 20s for the provider and no wait before a retry.
+    client: Any = boto3.client(
         "bedrock-runtime", region_name=a["config"].bedrock_region,
-        config=BotoConfig(connect_timeout=2, read_timeout=18, retries={"total_max_attempts": 1}),
+        config=BotoConfig(connect_timeout=2, read_timeout=4, retries={"total_max_attempts": 1}),
     )
+    secret = os.environ.get("LLM_SECRET_ID")
+    if secret:
+        client = WithFallback(
+            client, boto3.client("secretsmanager"), secret, timeout=20, retry_wait=0
+        )
     return ApiHandler(
         a["repo"], a["kill_switch"], a["evidence"], _start_execution, _validate_token,
         a["llm"], a["logs"], a["lab"], chat_engine=BedrockChat(a["config"], client), resume_workflow=_resume,

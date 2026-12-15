@@ -132,7 +132,7 @@ class KintsugiStack(Stack):
             kill_switch.grant_read(fn)
             kill_switch.grant_write(fn)
         token.grant_read(api_fn)
-        # consult_assistant answers from the API Lambda: Bedrock, nothing else.
+        # consult_assistant answers from the API Lambda: the model, nothing else.
         api_fn.add_to_role_policy(iam.PolicyStatement(
             actions=["bedrock:InvokeModel"], resources=_bedrock_arns(self.account)
         ))
@@ -142,6 +142,8 @@ class KintsugiStack(Stack):
             secret_string_value=SecretValue.unsafe_plain_text("{}"),
         )
         llm.grant_read(task_fn)
+        # The chat falls back to the same provider, on a shorter budget.
+        llm.grant_read(api_fn)
         decoy_key.grant_read(task_fn)
         self._task_permissions(task_fn, data, trail_logs)
 

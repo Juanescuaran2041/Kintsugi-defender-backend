@@ -25,8 +25,19 @@ logger = logging.getLogger(__name__)
 _ACCOUNT_ID = re.compile(r"(?<!\d)\d{12}(?!\d)")
 
 
-def call_provider(cfg: dict[str, str], path: str, body: dict[str, Any] | None = None) -> dict[str, Any]:
-    """GET (no body) or POST against the provider API."""
+def call_provider(
+    cfg: dict[str, str],
+    path: str,
+    body: dict[str, Any] | None = None,
+    timeout: int = 60,
+    retry_wait: int = 15,
+) -> dict[str, Any]:
+    """GET (no body) or POST against the provider API.
+
+    ``timeout`` and ``retry_wait`` are the caller's budget: the task Lambda has
+    15 minutes and can afford to wait out a 429, the API Lambda has 29 seconds
+    and cannot.
+    """
     request = urllib.request.Request(
         cfg["base_url"].rstrip("/") + path,
         data=json.dumps(body).encode() if body else None,
@@ -38,12 +49,12 @@ def call_provider(cfg: dict[str, str], path: str, body: dict[str, Any] | None = 
     )
     for attempt in (1, 2):
         try:
-            with urllib.request.urlopen(request, timeout=60) as response:
+            with urllib.request.urlopen(request, timeout=timeout) as response:
                 return json.load(response)
         except urllib.error.HTTPError as exc:
             if exc.code != 429 or attempt == 2:
                 raise InfrastructureError(f"The provider replied {exc.code}") from exc
-            time.sleep(15)
+            time.sleep(retry_wait)
         except OSError as exc:
             raise InfrastructureError(f"No connection to the provider: {exc}") from exc
 
@@ -51,10 +62,14 @@ def call_provider(cfg: dict[str, str], path: str, body: dict[str, Any] | None = 
 class WithFallback:
     """A ``converse`` client: Bedrock first and, when it fails, the external provider."""
 
-    def __init__(self, bedrock: Any, secrets: Any, secret_id: str) -> None:
+    def __init__(
+        self, bedrock: Any, secrets: Any, secret_id: str, timeout: int = 60, retry_wait: int = 15
+    ) -> None:
         self._bedrock = bedrock
         self._secrets = secrets
         self._secret_id = secret_id
+        self._timeout = timeout
+        self._retry_wait = retry_wait
 
     def converse(self, **kwargs: Any) -> dict[str, Any]:
         try:
@@ -77,7 +92,9 @@ class WithFallback:
         # Without this, gpt-oss reasoning eats the whole token budget.
         if "gpt-oss" in cfg["model"]:
             body["reasoning_effort"] = "low"
-        output = call_provider(cfg, "/chat/completions", body)
+        output = call_provider(
+            cfg, "/chat/completions", body, timeout=self._timeout, retry_wait=self._retry_wait
+        )
         choice = output["choices"][0]
         return {
             "output": {"message": {"content": [{"text": choice["message"].get("content") or ""}]}},

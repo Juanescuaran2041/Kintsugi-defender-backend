@@ -10,7 +10,10 @@ the text fits the budget. Any other stop reason -- the token limit, a guardrail
 intervention -- is refused without putting the partial text in the error, so a
 blocked or truncated fragment never reaches the operator or the logs.
 
-The client is injected in the constructor so tests can fake it.
+The client is injected in the constructor, so tests can fake it and lambdas.py
+can wrap it in ``WithFallback``: anything that speaks ``converse`` will do.
+That wrapper is what answers today, because this account has no Bedrock
+inference quota at all -- every model throttles on the first call.
 """
 
 from __future__ import annotations
