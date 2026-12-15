@@ -237,6 +237,8 @@ class ApiHandler:
                 return self._handle_post_reject(run_id, rec_id, body)
             if method == "POST" and path == f"/runs/{run_id}/verify-evidence":
                 return self._handle_post_verify_evidence(run_id)
+            if method == "POST" and path == f"/runs/{run_id}/chat":
+                return self._handle_post_chat(run_id, body)
             if method == "GET" and path == f"/runs/{run_id}/score":
                 return self._handle_get_score(run_id)
 
@@ -378,6 +380,45 @@ class ApiHandler:
             "operator_id": result.operator_id,
             "decision_timestamp": result.decision_timestamp,
         })
+
+    def _handle_post_chat(self, run_id: str, body: Any) -> dict[str, Any]:
+        """POST /runs/{runId}/chat - answers a question about the run.
+
+        The only trust boundary of the chat: the adapter sends whatever it is
+        given to a provider billed per token, and the run context is built
+        server-side, so nothing here may widen what the model sees.
+        """
+        def invalid() -> None:
+            raise _ApiError(400, "VALIDATION_ERROR", "Invalid request body for chat.", field="body")
+
+        if not isinstance(body, dict) or body.keys() - {"message", "history"}:
+            invalid()
+        message = body.get("message")
+        if not isinstance(message, str) or not 1 <= len(message.strip()) <= 1000:
+            invalid()
+
+        # The dashboard sends at most the last three turns, oldest first.
+        history = body.get("history", [])
+        if not isinstance(history, list) or len(history) > 6 or len(history) % 2:
+            invalid()
+        contents = []
+        for index, item in enumerate(history):
+            role, limit = ("user", 1000) if index % 2 == 0 else ("assistant", 2000)
+            # An extra key, or role "system", is how a prompt injection arrives.
+            if not isinstance(item, dict) or set(item) != {"role", "content"}:
+                invalid()
+            content = item["content"]
+            if item["role"] != role or not isinstance(content, str) or not 1 <= len(content.strip()) <= limit:
+                invalid()
+            contents.append(content.strip())
+        pairs = tuple(zip(contents[::2], contents[1::2]))
+
+        try:
+            answer = self._assistant.execute(run_id, message.strip(), pairs)
+        except InfrastructureError:
+            # Not mapped in handle(), so without this the operator gets a 500.
+            raise _ApiError(503, "CHAT_UNAVAILABLE", "The assistant is unavailable.") from None
+        return self._response(200, {"answer": answer})
 
     def _handle_post_verify_evidence(self, run_id: str) -> dict[str, Any]:
         """POST /runs/{runId}/verify-evidence - seal and verify the evidence."""
