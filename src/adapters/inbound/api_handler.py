@@ -130,7 +130,7 @@ class ApiHandler:
             logger.warning("Could not parse the event: %s", exc)
             return self._response(400, {
                 "error": "VALIDATION_ERROR",
-                "message": "Invalid input event",
+                "message": "Evento de entrada inválido",
             })
 
         # CORS preflight: never validates the token.
@@ -143,7 +143,7 @@ class ApiHandler:
         if not self._validate_token(token):
             return self._response(401, {
                 "error": "UNAUTHORIZED",
-                "message": "The operator token is missing or invalid",
+                "message": "Falta o es inválido el token de operador",
             })
 
         try:
@@ -158,24 +158,24 @@ class ApiHandler:
             run_id = exc.args[0] if exc.args else str(exc)
             return self._response(404, {
                 "error": "NOT_FOUND",
-                "message": f"Run '{run_id}' not found.",
+                "message": f"Run '{run_id}' no encontrado.",
             })
         except UnapprovedRecommendationError:
             return self._response(400, {
                 "error": "VALIDATION_ERROR",
-                "message": "There are no approved recommendations to apply on this run.",
+                "message": "No hay recomendaciones aprobadas para aplicar en este run.",
             })
         except RecommendationAlreadyDecidedError as exc:
             rec_id = exc.args[0] if exc.args else str(exc)
             return self._response(409, {
                 "error": "ALREADY_DECIDED",
-                "message": f"Recommendation '{rec_id}' already carries a decision.",
+                "message": f"La recomendación '{rec_id}' ya tiene una decisión registrada.",
             })
         except RecommendationNotFoundError as exc:
             rec_id = exc.args[0] if exc.args else str(exc)
             return self._response(404, {
                 "error": "NOT_FOUND",
-                "message": f"Recommendation '{rec_id}' not found.",
+                "message": f"La recomendación '{rec_id}' no fue encontrada.",
             })
         except ValidationError as exc:
             return self._response(400, {
@@ -187,7 +187,7 @@ class ApiHandler:
             logger.exception("Unhandled error in the API handler")
             return self._response(500, {
                 "error": "INTERNAL_ERROR",
-                "message": "Internal server error.",
+                "message": "Error interno del servidor.",
             })
 
     # --- Dispatch -----------------------------------------------------------
@@ -242,7 +242,7 @@ class ApiHandler:
             if method == "GET" and path == f"/runs/{run_id}/score":
                 return self._handle_get_score(run_id)
 
-        raise _ApiError(404, "NOT_FOUND", "Endpoint not found.")
+        raise _ApiError(404, "NOT_FOUND", "Endpoint no encontrado.")
 
     # --- Endpoints ----------------------------------------------------------
 
@@ -260,7 +260,7 @@ class ApiHandler:
 
         if mode_str not in VALID_MODES:
             raise _ApiError(400, "VALIDATION_ERROR",
-                "The 'mode' field must be 'live' or 'replay'.", field="mode")
+                "El campo 'mode' debe ser 'live' o 'replay'.", field="mode")
 
         run_id = str(uuid.uuid4())
         now = datetime.now(timezone.utc)
@@ -389,7 +389,7 @@ class ApiHandler:
         server-side, so nothing here may widen what the model sees.
         """
         def invalid() -> None:
-            raise _ApiError(400, "VALIDATION_ERROR", "Invalid request body for chat.", field="body")
+            raise _ApiError(400, "VALIDATION_ERROR", "El cuerpo de la petición del chat es inválido.", field="body")
 
         if not isinstance(body, dict) or body.keys() - {"message", "history"}:
             invalid()
@@ -417,7 +417,7 @@ class ApiHandler:
             answer = self._assistant.execute(run_id, message.strip(), pairs)
         except InfrastructureError:
             # Not mapped in handle(), so without this the operator gets a 500.
-            raise _ApiError(503, "CHAT_UNAVAILABLE", "The assistant is unavailable.") from None
+            raise _ApiError(503, "CHAT_UNAVAILABLE", "El asistente no está disponible.") from None
         return self._response(200, {"answer": answer})
 
     def _handle_post_verify_evidence(self, run_id: str) -> dict[str, Any]:
@@ -426,7 +426,7 @@ class ApiHandler:
         if result.integrity == "tampered":
             raise _ApiError(
                 422, "EVIDENCE_TAMPERED",
-                "The recomputed hash does not match the manifest.",
+                "El hash recalculado no coincide con el manifiesto.",
                 extra={
                     "sha256_stored": result.sha256_stored,
                     "sha256_calculated": result.sha256_calculated,
@@ -461,7 +461,7 @@ class ApiHandler:
         if run.score_after is None or run.score_before is None:
             raise _ApiError(
                 422, "SCORE_NOT_READY",
-                "The run has not finished the full cycle yet.",
+                "El Run aún no ha completado el ciclo completo.",
             )
         detail = run.score_breakdown or {}
         return self._response(200, {

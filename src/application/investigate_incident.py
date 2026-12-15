@@ -140,7 +140,7 @@ class InvestigateIncident:
         source_ip = str(event.get("sourceIPAddress", ""))
         user_agent = str(event.get("userAgent", ""))
         mitre_technique = EVENT_TO_TECHNIQUE.get(event_name, "unknown")
-        description = event.get("errorMessage", "") or f"{event_name} from {source_ip}"
+        description = event.get("errorMessage", "") or f"{event_name} en {source_ip}"
 
         # Pull the access key out of userIdentity when it is there.
         access_key_id: str | None = None

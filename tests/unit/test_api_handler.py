@@ -619,7 +619,7 @@ def test_post_chat_missing_run_404():
     resp = handler.lambda_handler(_event("POST", "/runs/missing/chat", {"message": "Status?"}), None)
 
     assert resp["statusCode"] == 404
-    assert json.loads(resp["body"])["message"] == "Run 'missing' not found."
+    assert json.loads(resp["body"])["message"] == "Run 'missing' no encontrado."
     assert chat.calls == []
 
 
