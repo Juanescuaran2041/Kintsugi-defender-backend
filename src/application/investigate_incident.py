@@ -221,7 +221,9 @@ class InvestigateIncident:
             "You are a security analyst in an isolated cybersecurity lab. "
             "Given a set of CloudTrail findings, generate 2 or 3 hypotheses about "
             "what the attacker tried to do. Reply with valid JSON ONLY, under the key "
-            '"hypotheses": [{"text": "...", "evidence_event_ids": ["evt-1", ...]}].'
+            '"hypotheses": [{"text": "...", "evidence_event_ids": ["evt-1", ...]}]. '
+            # The dashboard is Spanish; only the keys are not.
+            "Write each text in Spanish."
         )
         events_summary = "\n".join(
             f"- {e['timestamp']} {e['event_name']} ({e['mitre_technique']}) from {e['source_ip']}"
@@ -294,7 +296,9 @@ class InvestigateIncident:
             "You are a security analyst. Given the CloudTrail findings, decide "
             "whether there was a security compromise. Reply with valid JSON ONLY, "
             'with the keys: "result" (compromiso_confirmado, intento_bloqueado, sin_evidencia), '
-            '"severity" (critico, alto, medio, bajo), "summary", "techniques", "evidence_event_ids".'
+            '"severity" (critico, alto, medio, bajo), "summary", "techniques", "evidence_event_ids". '
+            # The operator reads the summary on a Spanish dashboard.
+            "Write the summary in Spanish."
         )
         user_message = (
             f"Run: {run_id}\n"

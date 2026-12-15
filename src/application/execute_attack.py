@@ -208,7 +208,9 @@ class ExecuteAttack:
                 "The first technique of every phase is T1078.004 (use the leaked key) "
                 "and you may not repeat one that has already run. "
                 "Reply with valid JSON ONLY, with the keys: observation, reasoning, technique. "
-                "Add no text outside the JSON."
+                "Add no text outside the JSON. "
+                # The dashboard is Spanish; only the keys and the technique id are not.
+                "Write observation and reasoning in Spanish."
             )
             user_message = (
                 f"Phase: {phase.value}\n"

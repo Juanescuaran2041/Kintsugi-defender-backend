@@ -177,7 +177,9 @@ class GenerateRecommendation:
             '"risk_level" (critico, alto, medio, bajo), '
             '"action" (one of: revocar_clave_filtrada, denegar_enumeracion_usuarios, '
             'denegar_listado_buckets, denegar_lectura_senuelo, alarma_clave_filtrada, alarma_escalada). '
-            "Reply with valid JSON ONLY, under the key 'recommendations': a list."
+            "Reply with valid JSON ONLY, under the key 'recommendations': a list. "
+            # The operator reads these two on a Spanish dashboard; the rest are enums.
+            "Write description and justification in Spanish."
         )
         user_message = (
             f"Run: {run_id}\n"
