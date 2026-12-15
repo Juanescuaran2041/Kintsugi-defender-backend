@@ -254,7 +254,7 @@ class InvestigateIncident:
             for i, technique in enumerate(techniques[:3]):
                 hypotheses.append(Hypothesis(
                     hypothesis_id=f"hip-{i + 1}",
-                    text=f"The attacker attempted technique {technique}.",
+                    text=f"El atacante intentó la técnica {technique}.",
                     confirmed=False,
                     evidence_event_ids=[
                         h.event_id for h in findings if h.mitre_technique == technique
@@ -275,7 +275,7 @@ class InvestigateIncident:
             step=0,
             phase="investigation",
             observation=h.text,
-            reasoning="Hypothesis generated during the investigation",
+            reasoning="Hipótesis generada durante la investigación",
             proposed_technique="",
             accepted=True,
             source=AttackerDecisionSource.LLM,
@@ -326,7 +326,7 @@ class InvestigateIncident:
             return Verdict(
                 result=VerdictResult(data.get("result", "sin_evidencia")),
                 severity=data.get("severity", "bajo"),
-                summary=data.get("summary", "No verdict available"),
+                summary=data.get("summary", "Sin veredicto disponible"),
                 techniques=data.get("techniques", detected_techniques),
                 # D21: eventIDs that are not in the logs are dropped.
                 evidence_event_ids=[
@@ -345,7 +345,7 @@ class InvestigateIncident:
                 return Verdict(
                     result=VerdictResult.COMPROMISE_CONFIRMED,
                     severity="alto",
-                    summary=f"{len(succeeded_events)} attacker actions finished without error in the logs.",
+                    summary=f"{len(succeeded_events)} acciones del atacante terminaron sin error en los registros.",
                     techniques=sorted({h.mitre_technique for h in succeeded_events}),
                     evidence_event_ids=[h.event_id for h in succeeded_events],
                 )
@@ -353,14 +353,14 @@ class InvestigateIncident:
                 return Verdict(
                     result=VerdictResult.ATTEMPT_BLOCKED,
                     severity="medio",
-                    summary=f"{len(detected_techniques)} MITRE techniques detected, with no compromise confirmed.",
+                    summary=f"Se detectaron {len(detected_techniques)} técnicas MITRE sin confirmación de compromiso.",
                     techniques=detected_techniques,
                     evidence_event_ids=event_ids,
                 )
             return Verdict(
                 result=VerdictResult.NO_EVIDENCE,
                 severity="bajo",
-                summary="No evidence of compromise was found.",
+                summary="No se encontró evidencia de compromiso.",
                 techniques=[],
                 evidence_event_ids=[],
             )

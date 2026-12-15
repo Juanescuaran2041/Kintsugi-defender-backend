@@ -35,24 +35,26 @@ VALID_LEVELS = {n.value for n in RiskLevel}
 
 
 # (action, type, risk, technique that motivates it, description, change)
+# The description is Spanish on purpose: the operator reads it on the dashboard
+# before approving, so it is wire contract, not code.
 _BASE = (
     ("revocar_clave_filtrada", "politica_iam", "critico", "T1078.004",
-     "Deactivate the leaked access key", {"iam:UpdateAccessKey": "Inactive"}),
+     "Desactivar la clave de acceso filtrada", {"iam:UpdateAccessKey": "Inactive"}),
     ("denegar_lectura_senuelo", "politica_iam", "alto", "T1530",
-     "Deny reads on the decoy bucket", {"Effect": "Deny", "Action": "s3:GetObject"}),
+     "Denegar la lectura del bucket señuelo", {"Effect": "Deny", "Action": "s3:GetObject"}),
     ("denegar_enumeracion_usuarios", "politica_iam", "medio", "T1087.004",
-     "Deny IAM user enumeration", {"Effect": "Deny", "Action": "iam:ListUsers"}),
+     "Denegar la enumeración de usuarios IAM", {"Effect": "Deny", "Action": "iam:ListUsers"}),
     ("denegar_listado_buckets", "politica_iam", "medio", "T1526",
-     "Deny bucket listing", {"Effect": "Deny", "Action": "s3:ListAllMyBuckets"}),
+     "Denegar el listado de buckets", {"Effect": "Deny", "Action": "s3:ListAllMyBuckets"}),
     ("alarma_escalada", "alarma", "medio", "T1098.001",
-     "Alarm on privilege escalation attempts", {"eventName": "AttachUserPolicy"}),
+     "Alarmar los intentos de escalar privilegios", {"eventName": "AttachUserPolicy"}),
 )
 
 
 # The operator approves what actually runs: the model does not write these texts.
 _APPLIED = {action: (type, description, change) for action, type, _, _, description, change in _BASE}
 _APPLIED["alarma_clave_filtrada"] = (
-    "alarma", "Alarm on use of the leaked key", {"eventName": "GetCallerIdentity"},
+    "alarma", "Alarmar el uso de la clave filtrada", {"eventName": "GetCallerIdentity"},
 )
 
 

@@ -118,7 +118,7 @@ def test_llm_failure_generates_default_hypotheses():
     use_case = InvestigateIncident(repo, logs, llm)
     result = use_case.execute("r1")
     assert len(result.hypotheses) >= 1
-    assert result.hypotheses[0].text == "The attacker attempted technique T1078.004."
+    assert result.hypotheses[0].text == "El atacante intentó la técnica T1078.004."
 
 
 def test_verdict_without_evidence():

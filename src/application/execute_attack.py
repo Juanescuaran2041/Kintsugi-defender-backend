@@ -143,8 +143,8 @@ class ExecuteAttack:
             if proposal is None and (llm_down or invalid_count >= 2 or no_margin):
                 chosen = pending[0]
                 source = AttackerDecisionSource.FALLBACK
-                observation = "No valid proposal from the model"
-                reasoning = "Fallback: catalog order"
+                observation = "Sin una propuesta válida del modelo"
+                reasoning = "Respaldo: orden del catálogo"
             else:
                 data = proposal or {}
                 proposed_name = str(data.get("technique", ""))
