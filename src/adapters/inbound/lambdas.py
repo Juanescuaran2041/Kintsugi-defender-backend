@@ -126,6 +126,7 @@ def _api_handler() -> ApiHandler:
         region_name=a["config"].bedrock_region,
         config=BotoConfig(connect_timeout=2, read_timeout=4, retries={"total_max_attempts": 1}),
     )
+    review_explainer = BedrockReasoning(a["config"], client)
     secret = os.environ.get("LLM_SECRET_ID")
     if secret:
         client = WithFallback(
@@ -134,6 +135,7 @@ def _api_handler() -> ApiHandler:
     return ApiHandler(
         a["repo"], a["kill_switch"], a["evidence"], _start_execution, _validate_token,
         a["llm"], a["logs"], a["lab"], chat_engine=BedrockChat(a["config"], client), resume_workflow=_resume,
+        review_explainer=review_explainer,
     )
 
 

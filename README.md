@@ -12,6 +12,14 @@ Hackathon AWS desde Cero · Código Facilito + AWS · diciembre 2026
 
 > Como en el *kintsugi*, donde la cerámica rota se repara con oro: cada brecha que se encuentra se cierra y queda a la vista.
 
+## Predicción para la próxima revisión
+
+En la [demo](https://d2bn37jax1bgvb.cloudfront.net), ingresa el token de operador y abre **Predecir riesgo**. No necesitas iniciar un ejercicio. Indica el porcentaje de cuentas con verificación en dos pasos, el porcentaje de recursos sin cifrar y la antigüedad en días de la clave más antigua. Pulsa **Calcular y recomendar**.
+
+Ejemplo educativo con datos sintéticos. Con valores de 60 %, 25 % y 120 días, el modelo estima un 23,5 % de probabilidad de que la próxima revisión requiera correcciones. Cambia los valores a 95 %, 5 % y 30 días para comparar escenarios. La estimación baja al 3,4 %. La diferencia describe el comportamiento del modelo. No mide el efecto causal de una intervención ni la probabilidad de sufrir un ataque.
+
+[Entrenamiento, validación y contrato de la API](docs/prediccion.md)
+
 ## Demo
 
 | | |
@@ -56,6 +64,8 @@ flowchart TB
     LA --> SF[Step Functions] --> LT[Lambda de tareas]
     SF -->|espera la aprobación| LA
     LT --> BR[Bedrock: Amazon Nova Lite]
+    SP[SageMaker Processing] -->|coeficientes durante el despliegue| LA
+    LA -->|explicación preventiva| BR
     LT --> LAB[Laboratorio señuelo: usuario IAM y bucket S3]
     LAB --> CT[CloudTrail con data events] --> RS[(S3 de registros)]
     RS --> AT[Athena + Glue] --> LT
@@ -68,10 +78,11 @@ flowchart TB
 
 | Servicio AWS | Para qué |
 |---|---|
+| Amazon SageMaker Processing | Entrena y evalúa la regresión logística con datos sintéticos |
 | Amazon Bedrock | El atacante elige técnicas; el defensor propone hipótesis, veredicto y recomendaciones |
 | AWS Step Functions | Orquesta el ciclo y se detiene con un *task token* hasta que una persona decide |
 | AWS Lambda | API y casos de uso (una función para cada lado) |
-| Amazon API Gateway | HTTP API de nueve endpoints |
+| Amazon API Gateway | API HTTP del laboratorio y de predicción |
 | Amazon DynamoDB | Runs, decisiones, hallazgos, recomendaciones y cadena de custodia, en una sola tabla |
 | Amazon S3 | Bucket señuelo, registros, evidencia sellada con Object Lock y sitio web |
 | Amazon CloudFront | Publica el dashboard desde un bucket privado |

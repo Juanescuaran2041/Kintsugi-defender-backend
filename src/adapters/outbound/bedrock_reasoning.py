@@ -20,7 +20,7 @@ import logging
 from typing import Any
 
 import boto3
-from botocore.exceptions import ClientError
+from botocore.exceptions import BotoCoreError, ClientError
 
 from src.domain.ports.reasoning_engine import ReasoningEngine
 from src.shared.config import Config
@@ -66,6 +66,8 @@ class BedrockReasoning(ReasoningEngine):
 
         try:
             response = self._client.converse(**kwargs)
+        except BotoCoreError as exc:
+            raise InfrastructureError("Bedrock connection failed") from exc
         except ClientError as exc:
             code = exc.response.get("Error", {}).get("Code", "")
             logger.error("Bedrock error (%s): %s", code, exc)

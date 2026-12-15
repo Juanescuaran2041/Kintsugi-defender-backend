@@ -1,0 +1,38 @@
+{
+  "features": [
+    "mfa_percent",
+    "unencrypted_percent",
+    "key_age_days"
+  ],
+  "limits": [
+    100,
+    100,
+    365
+  ],
+  "intercept": -0.42587811784617347,
+  "weights": [
+    -3.3746782730043403,
+    2.9223124142545602,
+    1.641115099012346
+  ],
+  "metrics": {
+    "train": 4000,
+    "test": 1000,
+    "accuracy": 0.721,
+    "majority_accuracy": 0.533,
+    "roc_auc": 0.8016,
+    "brier": 0.1815
+  },
+  "synthetic": true,
+  "sample": {
+    "inputs": [
+      27,
+      60,
+      115
+    ],
+    "probability": 0.7177665594754542
+  },
+  "job": "kintsugi-review-1797308364",
+  "region": "us-east-1",
+  "script_sha256": "6ef1495432e2600b68449575f616932436f20b2459647bf86f0132f24ea29b68"
+}

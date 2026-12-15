@@ -36,6 +36,7 @@ from src.application.approve_recommendation import (
     RecommendationAlreadyDecidedError,
 )
 from src.application.consult_assistant import ConsultAssistant
+from src.application.predict_review import predict_review
 from src.application.verify_evidence import VerifyEvidence
 from src.domain.entities.decision import AttackerDecision, AttackerDecisionSource, Verdict, VerdictResult
 from src.domain.entities.run import Run, RunMode, RunStatus
@@ -100,7 +101,9 @@ class ApiHandler:
         remediation_port: RemediationPort,
         chat_engine: ChatEngine,
         resume_workflow: Callable[[str], None] = lambda task_token: None,
+        review_explainer: ReasoningEngine | None = None,
     ) -> None:
+        self._review_explainer = review_explainer
         self._repo = run_repository
         self._kill_switch = kill_switch
         self._evidence_store = evidence_store
@@ -202,6 +205,8 @@ class ApiHandler:
     ) -> dict[str, Any]:
         path_params = path_params or {}
 
+        if method == "POST" and path == "/review":
+            return self._response(200, predict_review(body, self._review_explainer))
         if method == "POST" and path == "/runs":
             return self._handle_post_runs(body)
         if method == "POST" and path == "/killswitch":

@@ -169,7 +169,7 @@ class KintsugiStack(Stack):
             ],
             apigw.HttpMethod.POST: [
                 "/runs", "/killswitch", "/runs/{runId}/verify-evidence",
-                "/runs/{runId}/chat",
+                "/runs/{runId}/chat", "/review",
                 "/runs/{runId}/recommendations/{recId}/approve",
                 "/runs/{runId}/recommendations/{recId}/reject",
             ],
