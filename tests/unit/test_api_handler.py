@@ -40,6 +40,7 @@ from src.domain.ports.reasoning_engine import ReasoningEngine
 from src.domain.ports.remediation_port import RemediationPort
 from src.domain.ports.run_repository import RunRepository
 from src.shared.exceptions import ValidationError
+from tests.unit.fakes.fake_chat_engine import FakeChatEngine
 from tests.unit.fakes.fake_run_repository import FakeRunRepository
 
 
@@ -103,8 +104,8 @@ class _FakeRemediation(RemediationPort):
 
 def _make_handler(
     repo: RunRepository | None = None,
-    token_valido: str = "token-operador",
-    token_acepta_todo: bool = False,
+    valid_token: str = "token-operador",
+    accept_any_token: bool = False,
 ):
     if repo is None:
         repo = FakeRunRepository()
@@ -121,13 +122,14 @@ def _make_handler(
         return "arn:aws:states:us-east-1:123456789:execution:KintsugiWorkflow:test"
 
     def validate_token(token: str | None) -> bool:
-        if token_acepta_todo:
+        if accept_any_token:
             return True
-        return token == token_valido
+        return token == valid_token
 
     handler = ApiHandler(
         repo, kill_switch, evidence_store, start_execution, validate_token,
         reasoning, log_query, remediation,
+        chat_engine=FakeChatEngine(response="Respuesta de prueba"),
     )
     return handler, kill_switch, evidence_store, start_execution_calls
 

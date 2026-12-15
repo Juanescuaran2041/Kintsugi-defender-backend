@@ -21,19 +21,19 @@ from tests.unit.fakes.fake_run_repository import FakeRunRepository
 
 
 class _FakeKillSwitch:
-    def __init__(self, activo=False) -> None:
-        self.activo = activo
+    def __init__(self, active=False) -> None:
+        self.active = active
         self.deactivated = False
 
     def is_active(self) -> bool:
-        return self.activo
+        return self.active
 
     def activate(self) -> None:
-        self.activo = True
+        self.active = True
 
     def deactivate(self) -> None:
         self.deactivated = True
-        self.activo = False
+        self.active = False
 
 
 class _FakeReasoning:
@@ -108,7 +108,7 @@ def _make_handler(
 ):
     if repo is None:
         repo = FakeRunRepository()
-    kill_switch = _FakeKillSwitch(activo=kill_switch_activo)
+    kill_switch = _FakeKillSwitch(active=kill_switch_activo)
     config = Config.from_env(
         {
             "AWS_DEFAULT_REGION": "us-east-1",

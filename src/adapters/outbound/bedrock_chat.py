@@ -40,20 +40,12 @@ SYSTEM_PROMPT = (
 
 MAX_TOKENS = 512
 MAX_ANSWER_CHARS = 2000
-
-
 class BedrockChat(ChatEngine):
-    """ChatEngine implemented on Amazon Bedrock (converse)."""
-
     def __init__(self, config: Config, client: Any | None = None) -> None:
         self._config = config
-        self._client = client or boto3.client(
-            "bedrock-runtime", region_name=config.bedrock_region
-        )
+        self._client = client or boto3.client("bedrock-runtime", region_name=config.bedrock_region)
 
-    def respond(
-        self, context: str, question: str, history: tuple[tuple[str, str], ...] = ()
-    ) -> str:
+    def respond(self, context: str, question: str, history: tuple[tuple[str, str], ...] = ()) -> str:
         messages: list[dict[str, Any]] = []
         for previous_question, previous_answer in history:
             messages.append({"role": "user", "content": [{"text": previous_question}]})

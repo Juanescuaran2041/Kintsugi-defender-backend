@@ -22,6 +22,7 @@ from src.domain.entities.recommendation import (
 from src.domain.entities.run import Run, RunMode, RunStatus
 from src.domain.entities.attack_technique import Phase, TechniqueID
 from src.shared.config import Config
+from tests.unit.fakes.fake_chat_engine import FakeChatEngine
 from tests.unit.fakes.fake_run_repository import FakeRunRepository
 
 
@@ -136,9 +137,9 @@ def _start_execution_calls():
     return start_execution, calls
 
 
-def _validate_token(token_valido="token-operador"):
+def _validate_token(valid_token="token-operador"):
     def validate(token):
-        return token == token_valido
+        return token == valid_token
 
     return validate
 
@@ -177,6 +178,7 @@ def test_full_cycle_from_post_runs_to_score():
     api = ApiHandler(
         repo, kill_switch, evidence_store, start_execution, validate_token,
         reasoning, log_query, remediation,
+        chat_engine=FakeChatEngine(response="Respuesta de prueba"),
     )
     task = TaskHandler(
         repo, kill_switch, config, reasoning, attack_tools, log_query, remediation, evidence_store

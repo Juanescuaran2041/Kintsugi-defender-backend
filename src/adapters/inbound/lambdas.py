@@ -19,6 +19,7 @@ from botocore.exceptions import ClientError
 from src.adapters.inbound.api_handler import ApiHandler
 from src.adapters.inbound.task_handler import TaskHandler
 from src.adapters.outbound.athena_log_query import AthenaLogQuery
+from src.adapters.outbound.bedrock_chat import BedrockChat
 from src.adapters.outbound.bedrock_reasoning import BedrockReasoning
 from src.adapters.outbound.external_llm import WithFallback
 from src.adapters.outbound.boto3_attack_tools import Boto3AttackTools
@@ -90,9 +91,13 @@ def _resume(task_token: str) -> None:
 @lru_cache(maxsize=None)
 def _api_handler() -> ApiHandler:
     a = _adapters()
+    client = boto3.client(
+        "bedrock-runtime", region_name=a["config"].bedrock_region,
+        config=BotoConfig(connect_timeout=2, read_timeout=18, retries={"total_max_attempts": 1}),
+    )
     return ApiHandler(
         a["repo"], a["kill_switch"], a["evidence"], _start_execution, _validate_token,
-        a["llm"], a["logs"], a["lab"], resume_workflow=_resume,
+        a["llm"], a["logs"], a["lab"], chat_engine=BedrockChat(a["config"], client), resume_workflow=_resume,
     )
 
 

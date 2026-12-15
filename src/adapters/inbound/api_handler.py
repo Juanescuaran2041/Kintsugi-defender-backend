@@ -35,10 +35,12 @@ from src.application.approve_recommendation import (
     RecommendationNotFoundError,
     RecommendationAlreadyDecidedError,
 )
+from src.application.consult_assistant import ConsultAssistant
 from src.application.verify_evidence import VerifyEvidence
 from src.domain.entities.decision import AttackerDecision, AttackerDecisionSource, Verdict, VerdictResult
 from src.domain.entities.run import Run, RunMode, RunStatus
 from src.domain.entities.attack_technique import CATALOG, Phase, TechniqueID
+from src.domain.ports.chat_engine import ChatEngine
 from src.domain.ports.evidence_store import EvidenceStore
 from src.domain.ports.kill_switch_port import KillSwitchPort
 from src.domain.ports.log_query_port import LogQueryPort
@@ -96,6 +98,7 @@ class ApiHandler:
         reasoning_engine: ReasoningEngine,
         log_query: LogQueryPort,
         remediation_port: RemediationPort,
+        chat_engine: ChatEngine,
         resume_workflow: Callable[[str], None] = lambda task_token: None,
     ) -> None:
         self._repo = run_repository
@@ -109,6 +112,7 @@ class ApiHandler:
         self._approve = ApproveRecommendation(run_repository)
         self._apply = ApplyRecommendations(run_repository, remediation_port)
         self._verify_evidence = VerifyEvidence(run_repository, evidence_store)
+        self._assistant = ConsultAssistant(run_repository, chat_engine)
         self._execute_attack = None  # type: ignore[assignment]
         self._investigate_incident = None  # type: ignore[assignment]
         self._generate_recommendation = None  # type: ignore[assignment]
