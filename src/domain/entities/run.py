@@ -2,8 +2,8 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from enum import Enum
 
-from .hallazgo import Hipotesis
-from .decision import Veredicto
+from .finding import Hypothesis
+from .decision import Verdict
 
 
 class RunMode(str, Enum):
@@ -37,8 +37,8 @@ class Run:
     interrupted_reason: str | None = None
     task_token: str | None = None
     score_breakdown: dict[str, float] | None = None
-    hipotesis: list[Hipotesis] = field(default_factory=list)
-    recursos_tocados: list[str] = field(default_factory=list)
+    hypotheses: list[Hypothesis] = field(default_factory=list)
+    resources_touched: list[str] = field(default_factory=list)
     iocs: dict[str, list[str]] = field(default_factory=dict)
-    segundos_deteccion: float | None = None
-    veredicto: Veredicto | None = None
+    detection_seconds: float | None = None
+    verdict: Verdict | None = None

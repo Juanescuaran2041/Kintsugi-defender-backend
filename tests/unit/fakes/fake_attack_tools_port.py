@@ -1,5 +1,5 @@
-from src.domain.ports.attack_tools_port import ResultadoTecnica
-from src.domain.entities.tecnica_ataque import TecnicaStatus
+from src.domain.ports.attack_tools_port import TechniqueResult
+from src.domain.entities.attack_technique import TechniqueStatus
 
 
 class FakeAttackToolsPort:
@@ -7,13 +7,13 @@ class FakeAttackToolsPort:
         self.results, self.denied_arns = results or {}, denied_arns or set()
         self.executed = []
 
-    def target_arn(self, tecnica_id):
-        return f"arn:aws:lab:::{tecnica_id.value}"
+    def target_arn(self, technique_id):
+        return f"arn:aws:lab:::{technique_id.value}"
 
     def validate_target_arn(self, arn):
         return arn not in self.denied_arns
 
-    def execute(self, tecnica_id):
-        self.executed.append(tecnica_id)
-        default = ResultadoTecnica(TecnicaStatus.SUCCESS, recursos=[self.target_arn(tecnica_id)])
-        return self.results.get(tecnica_id, default)
+    def execute(self, technique_id):
+        self.executed.append(technique_id)
+        default = TechniqueResult(TechniqueStatus.SUCCESS, resources=[self.target_arn(technique_id)])
+        return self.results.get(technique_id, default)

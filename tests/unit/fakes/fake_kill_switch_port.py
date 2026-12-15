@@ -1,5 +1,5 @@
 class FakeKillSwitchPort:
-    """`activate_after=n` simula que alguien pulsa el kill switch tras n consultas."""
+    """`activate_after=n` simulates someone hitting the kill switch after n reads."""
 
     def __init__(self, active: bool = False, activate_after: int | None = None):
         self.active, self.activate_after, self.checks = active, activate_after, 0

@@ -1,17 +1,17 @@
-"""Adaptador Bedrock para ReasoningEngine (G2, tarea 2.6).
+"""Bedrock adapter for ReasoningEngine (G2, task 2.6).
 
-Invoca ``bedrock-runtime`` con ``converse`` (modelo configurado en
-``BEDROCK_MODEL_ID``; por defecto un inference profile de Claude Haiku 4.5),
-aplica Guardrails cuando se configura ``GUARDRAIL_ID`` y respeta el límite de
-``MAX_TOKENS_PER_INVOKE`` por invocación (D17, R2.5, R2.7).
+Calls ``bedrock-runtime`` with ``converse`` (the model configured in
+``BEDROCK_MODEL_ID``; by default a Claude Haiku 4.5 inference profile), applies
+Guardrails when ``GUARDRAIL_ID`` is set and honours the ``MAX_TOKENS_PER_INVOKE``
+limit per invocation (D17, R2.5, R2.7).
 
-Cuando el límite de tokens se agota, ``converse`` devuelve stopReason
-``max_tokens`` con el contenido acumulado; el adaptador devuelve ese contenido
-truncado (sin lanzar), conforme al diseño. Solo lanza cuando la solicitud
-excede el límite configurado (``TokenLimitExceededError``) o el servicio falla
+When the token budget runs out, ``converse`` returns stopReason ``max_tokens``
+along with the content gathered so far; by design the adapter returns that
+truncated content without raising. It only raises when the request exceeds the
+configured limit (``TokenLimitExceededError``) or the service fails
 (``InfrastructureError``).
 
-El cliente se inyecta en el constructor para simularlo en tests.
+The client is injected in the constructor so tests can fake it.
 """
 
 from __future__ import annotations
@@ -30,23 +30,23 @@ logger = logging.getLogger(__name__)
 
 
 class BedrockReasoning(ReasoningEngine):
-    """Implementación de ReasoningEngine sobre Amazon Bedrock (converse)."""
+    """ReasoningEngine implemented on Amazon Bedrock (converse)."""
 
     def __init__(self, config: Config, client: Any | None = None) -> None:
         self._config = config
         self._client = client or boto3.client("bedrock-runtime", region_name=config.bedrock_region)
 
     def invoke(self, system_prompt: str, user_message: str, max_tokens: int) -> str:
-        """Invoca el modelo y retorna el texto de la respuesta.
+        """Calls the model and returns the text of the reply.
 
-        Lanza ``TokenLimitExceededError`` si ``max_tokens`` supera el límite
-        configurado, o ``InfrastructureError`` ante fallos del servicio.
+        Raises ``TokenLimitExceededError`` when ``max_tokens`` goes over the
+        configured limit, or ``InfrastructureError`` when the service fails.
         """
         if max_tokens <= 0:
-            raise TokenLimitExceededError("max_tokens debe ser mayor que cero")
+            raise TokenLimitExceededError("max_tokens must be greater than zero")
         if max_tokens > self._config.max_tokens_per_invoke:
             raise TokenLimitExceededError(
-                f"max_tokens {max_tokens} excede el límite {self._config.max_tokens_per_invoke}"
+                f"max_tokens {max_tokens} exceeds the limit {self._config.max_tokens_per_invoke}"
             )
 
         kwargs: dict[str, Any] = {
@@ -65,22 +65,22 @@ class BedrockReasoning(ReasoningEngine):
             }
 
         try:
-            respuesta = self._client.converse(**kwargs)
+            response = self._client.converse(**kwargs)
         except ClientError as exc:
-            codigo = exc.response.get("Error", {}).get("Code", "")
-            logger.error("Error de Bedrock (%s): %s", codigo, exc)
-            raise InfrastructureError(f"Bedrock falló ({codigo}): {exc}") from exc
+            code = exc.response.get("Error", {}).get("Code", "")
+            logger.error("Bedrock error (%s): %s", code, exc)
+            raise InfrastructureError(f"Bedrock failed ({code}): {exc}") from exc
 
-        texto = self._extraer_texto(respuesta)
-        if respuesta.get("stopReason") == "max_tokens":
-            logger.warning("Bedrock alcanzó el límite de tokens; se retorna contenido parcial")
-        # Todos los llamadores esperan JSON y el modelo a veces lo envuelve en ``` o texto.
-        inicio, fin = texto.find("{"), texto.rfind("}")
-        return texto[inicio : fin + 1] if 0 <= inicio < fin else texto
+        text = self._extract_text(response)
+        if response.get("stopReason") == "max_tokens":
+            logger.warning("Bedrock hit the token limit; returning partial content")
+        # Every caller expects JSON and the model sometimes wraps it in ``` or prose.
+        start, end = text.find("{"), text.rfind("}")
+        return text[start : end + 1] if 0 <= start < end else text
 
     @staticmethod
-    def _extraer_texto(respuesta: dict[str, Any]) -> str:
-        """Extrae el texto del bloque de contenido de Bedrock."""
-        mensaje = respuesta.get("output", {}).get("message", {})
-        bloques = mensaje.get("content", []) if isinstance(mensaje, dict) else []
+    def _extract_text(response: dict[str, Any]) -> str:
+        """Extracts the text out of the Bedrock content blocks."""
+        message = response.get("output", {}).get("message", {})
+        bloques = message.get("content", []) if isinstance(message, dict) else []
         return "".join(bloque.get("text", "") for bloque in bloques if isinstance(bloque, dict))

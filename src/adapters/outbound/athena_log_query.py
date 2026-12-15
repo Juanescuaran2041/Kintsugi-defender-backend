@@ -1,21 +1,21 @@
-"""Adaptador Athena para LogQueryPort (G2, tarea 2.5).
+"""Athena adapter for LogQueryPort (G2, task 2.5).
 
-Implementa las dos consultas del puerto:
+Implements the two queries of the port:
 
-- ``query_cloudtrail``: modo live. Lanza una consulta sobre la tabla de
-  CloudTrail, hace polling hasta que termina o hasta agotar el timeout
-  (R11.1, R11.3). Si el timeout expira, devuelve lo disponible marcando
-  ``timeout_expirado=True`` sin bloquear el flujo.
-- ``query_replay_dataset``: modo replay. Consulta la tabla de replay filtrando
-  por la ruta S3 del dataset configurado (R11.2).
+- ``query_cloudtrail``: live mode. Starts a query over the CloudTrail table and
+  polls until it finishes or the timeout runs out (R11.1, R11.3). When the
+  timeout expires it returns whatever is available, flagged with
+  ``timeout_expired=True``, without blocking the flow.
+- ``query_replay_dataset``: replay mode. Queries the replay table, filtered by
+  the S3 path of the configured dataset (R11.2).
 
-Las columnas de las tablas de CloudTrail en Athena vienen en minúsculas
-(``eventid``, ``eventname``...), pero el resto del sistema espera las claves
-originales de CloudTrail (``eventID``, ``eventName``...). El adaptador
-normaliza ambos formatos y deserializa los structs (``useridentity``,
-``resources``) que Athena entrega como JSON en texto.
+The CloudTrail table columns in Athena come back lowercase (``eventid``,
+``eventname``...), while the rest of the system expects the original CloudTrail
+keys (``eventID``, ``eventName``...). The adapter normalizes both forms and
+deserializes the structs (``useridentity``, ``resources``) that Athena hands over
+as JSON text.
 
-El cliente Athena se inyecta en el constructor para poder simularlo en tests.
+The Athena client is injected in the constructor so tests can fake it.
 """
 
 from __future__ import annotations
@@ -29,19 +29,19 @@ from typing import Any
 import boto3
 from botocore.exceptions import ClientError
 
-from src.domain.ports.log_query_port import LogQueryPort, ResultadoConsulta
+from src.domain.ports.log_query_port import LogQueryPort, QueryResult
 from src.shared.config import Config
 from src.shared.exceptions import InfrastructureError
 
 logger = logging.getLogger(__name__)
 
-# Estados terminales de una ejecución de Athena.
-_ESTADOS_FINALES = {"SUCCEEDED", "FAILED", "CANCELLED"}
+# Terminal states of an Athena execution.
+_TERMINAL_STATES = {"SUCCEEDED", "FAILED", "CANCELLED"}
 
-_ESPERA_ENTREGA = 30
+_DELIVERY_WAIT = 30
 
-# Columnas de la tabla de CloudTrail -> claves del evento CloudTrail.
-_COLUMNA_A_CLAVE: dict[str, str] = {
+# CloudTrail table columns -> CloudTrail event keys.
+_COLUMN_TO_KEY: dict[str, str] = {
     "eventid": "eventID",
     "eventtime": "eventTime",
     "eventname": "eventName",
@@ -61,7 +61,7 @@ _COLUMNA_A_CLAVE: dict[str, str] = {
 
 
 class AthenaLogQuery(LogQueryPort):
-    """Implementación de LogQueryPort sobre Amazon Athena."""
+    """LogQueryPort implemented on Amazon Athena."""
 
     def __init__(
         self,
@@ -71,129 +71,130 @@ class AthenaLogQuery(LogQueryPort):
         poll_interval: float = 1.0,
         clock: Callable[[], float] = time.monotonic,
         sleep: Callable[[float], None] = time.sleep,
-        eventos_esperados: int = 0,
+        expected_events: int = 0,
     ) -> None:
         self._config = config
         self._client = client or boto3.client("athena", region_name=config.region)
         self._poll_interval = poll_interval
         self._clock = clock
         self._sleep = sleep
-        # En live se reconsulta hasta ver estos eventName distintos (CloudTrail tarda).
-        self._esperados = eventos_esperados
+        # In live mode the query is retried until this many distinct eventNames show up
+        # (CloudTrail takes its time).
+        self._expected = expected_events
 
     # --- LogQueryPort -------------------------------------------------
 
     def query_cloudtrail(
         self, run_id: str, start_time: str, end_time: str, timeout_seconds: int
-    ) -> ResultadoConsulta:
-        """Espera a que CloudTrail entregue los eventos del señuelo (tarda minutos)."""
-        usuario = self._escapar(self._config.decoy_user_name)
-        where = self._filtro_tiempo(start_time, end_time)
+    ) -> QueryResult:
+        """Waits for CloudTrail to deliver the decoy events (this takes minutes)."""
+        user = self._escape(self._config.decoy_user_name)
+        where = self._time_filter(start_time, end_time)
         where = f"{where} AND " if where else "WHERE "
-        where += f"useridentity LIKE '%{usuario}%'"
-        sql = self._construir_sql(self._config.athena_cloudtrail_table, where)
-        limite = self._clock() + max(timeout_seconds, 0)
-        eventos: list[dict[str, Any]] = []
+        where += f"useridentity LIKE '%{user}%'"
+        sql = self._build_sql(self._config.athena_cloudtrail_table, where)
+        deadline = self._clock() + max(timeout_seconds, 0)
+        events: list[dict[str, Any]] = []
         while True:
-            consulta = self._ejecutar(sql, max(limite - self._clock(), 0))
-            eventos = consulta.eventos or eventos
-            if not consulta.timeout_expirado and len({e.get("eventName") for e in eventos}) >= self._esperados:
-                return ResultadoConsulta(eventos=eventos)
-            if self._clock() >= limite:
-                return ResultadoConsulta(eventos=eventos, timeout_expirado=True)
-            self._sleep(_ESPERA_ENTREGA)
+            query = self._run_query(sql, max(deadline - self._clock(), 0))
+            events = query.events or events
+            if not query.timeout_expired and len({e.get("eventName") for e in events}) >= self._expected:
+                return QueryResult(events=events)
+            if self._clock() >= deadline:
+                return QueryResult(events=events, timeout_expired=True)
+            self._sleep(_DELIVERY_WAIT)
 
-    def query_replay_dataset(self, s3_path: str) -> ResultadoConsulta:
-        """Consulta la tabla de replay filtrando por la ruta S3 del dataset."""
+    def query_replay_dataset(self, s3_path: str) -> QueryResult:
+        """Queries the replay table, filtered by the S3 path of the dataset."""
         where = ""
         if s3_path:
-            ruta = self._escapar(s3_path.rstrip("/"))
-            where = f"""WHERE "$path" LIKE '{ruta}/%'"""
-        sql = self._construir_sql(self._config.athena_replay_table, where)
-        return self._ejecutar(sql, self._config.cloudtrail_poll_timeout_seconds)
+            path = self._escape(s3_path.rstrip("/"))
+            where = f"""WHERE "$path" LIKE '{path}/%'"""
+        sql = self._build_sql(self._config.athena_replay_table, where)
+        return self._run_query(sql, self._config.cloudtrail_poll_timeout_seconds)
 
-    # --- Construcción de la consulta ----------------------------------
+    # --- Query construction ---------------------------------------------
 
-    def _construir_sql(self, tabla: str, where: str) -> str:
+    def _build_sql(self, table: str, where: str) -> str:
         db = self._config.athena_database
-        sql = f'SELECT * FROM "{db}"."{tabla}"'
+        sql = f'SELECT * FROM "{db}"."{table}"'
         if where:
             sql = f"{sql} {where}"
         return sql
 
     @staticmethod
-    def _filtro_tiempo(start_time: str, end_time: str) -> str:
-        """Filtra por eventtime cuando el caso de uso entrega la ventana."""
-        condiciones: list[str] = []
+    def _time_filter(start_time: str, end_time: str) -> str:
+        """Filters on eventtime when the use case supplies the window."""
+        conditions: list[str] = []
         if start_time:
-            condiciones.append(f"eventtime >= '{AthenaLogQuery._escapar(start_time)}'")
+            conditions.append(f"eventtime >= '{AthenaLogQuery._escape(start_time)}'")
         if end_time:
-            condiciones.append(f"eventtime <= '{AthenaLogQuery._escapar(end_time)}'")
-        if not condiciones:
+            conditions.append(f"eventtime <= '{AthenaLogQuery._escape(end_time)}'")
+        if not conditions:
             return ""
-        return "WHERE " + " AND ".join(condiciones)
+        return "WHERE " + " AND ".join(conditions)
 
     @staticmethod
-    def _escapar(valor: str) -> str:
-        """Escapa comillas simples para evitar romper el SQL."""
-        return valor.replace("'", "''")
+    def _escape(value: str) -> str:
+        """Escapes single quotes so the SQL does not break."""
+        return value.replace("'", "''")
 
-    # --- Ejecución y polling ------------------------------------------
+    # --- Execution and polling -------------------------------------------
 
-    def _ejecutar(self, sql: str, timeout_seconds: int) -> ResultadoConsulta:
-        query_id = self._iniciar_consulta(sql)
-        limite = self._clock() + max(timeout_seconds, 0)
+    def _run_query(self, sql: str, timeout_seconds: int) -> QueryResult:
+        query_id = self._start_query(sql)
+        deadline = self._clock() + max(timeout_seconds, 0)
 
         while True:
-            estado = self._estado_consulta(query_id)
-            if estado in _ESTADOS_FINALES:
+            state = self._query_state(query_id)
+            if state in _TERMINAL_STATES:
                 break
-            if self._clock() >= limite:
+            if self._clock() >= deadline:
                 logger.warning(
-                    "Timeout de Athena tras %ss (query %s); se continúa con lo disponible",
+                    "Athena timed out after %ss (query %s); carrying on with what is available",
                     timeout_seconds,
                     query_id,
                 )
-                return ResultadoConsulta(eventos=[], timeout_expirado=True)
+                return QueryResult(events=[], timeout_expired=True)
             self._sleep(self._poll_interval)
 
-        if estado != "SUCCEEDED":
-            motivo = self._motivo_fallo(query_id)
+        if state != "SUCCEEDED":
+            reason = self._failure_reason(query_id)
             raise InfrastructureError(
-                f"Consulta de Athena {query_id} terminó en estado {estado}: {motivo}"
+                f"Athena query {query_id} ended in state {state}: {reason}"
             )
 
-        return ResultadoConsulta(eventos=self._leer_resultados(query_id))
+        return QueryResult(events=self._read_results(query_id))
 
-    def _iniciar_consulta(self, sql: str) -> str:
+    def _start_query(self, sql: str) -> str:
         try:
-            respuesta = self._client.start_query_execution(
+            response = self._client.start_query_execution(
                 QueryString=sql,
                 QueryExecutionContext={"Database": self._config.athena_database},
                 WorkGroup=self._config.athena_workgroup,
             )
         except ClientError as exc:
-            raise InfrastructureError(f"No se pudo iniciar la consulta de Athena: {exc}") from exc
-        return respuesta["QueryExecutionId"]
+            raise InfrastructureError(f"Could not start the Athena query: {exc}") from exc
+        return response["QueryExecutionId"]
 
-    def _estado_consulta(self, query_id: str) -> str:
+    def _query_state(self, query_id: str) -> str:
         try:
-            respuesta = self._client.get_query_execution(QueryExecutionId=query_id)
+            response = self._client.get_query_execution(QueryExecutionId=query_id)
         except ClientError as exc:
-            raise InfrastructureError(f"No se pudo consultar el estado de Athena: {exc}") from exc
-        return respuesta["QueryExecution"]["Status"]["State"]
+            raise InfrastructureError(f"Could not read the Athena query state: {exc}") from exc
+        return response["QueryExecution"]["Status"]["State"]
 
-    def _motivo_fallo(self, query_id: str) -> str:
+    def _failure_reason(self, query_id: str) -> str:
         try:
-            respuesta = self._client.get_query_execution(QueryExecutionId=query_id)
+            response = self._client.get_query_execution(QueryExecutionId=query_id)
         except ClientError:
-            return "sin detalle"
-        return respuesta["QueryExecution"]["Status"].get("StateChangeReason", "sin detalle")
+            return "no detail"
+        return response["QueryExecution"]["Status"].get("StateChangeReason", "no detail")
 
-    # --- Lectura de resultados ----------------------------------------
+    # --- Reading the results ---------------------------------------------
 
-    def _leer_resultados(self, query_id: str) -> list[dict[str, Any]]:
-        eventos: list[dict[str, Any]] = []
+    def _read_results(self, query_id: str) -> list[dict[str, Any]]:
+        events: list[dict[str, Any]] = []
         next_token: str | None = None
 
         while True:
@@ -201,54 +202,54 @@ class AthenaLogQuery(LogQueryPort):
             if next_token:
                 kwargs["NextToken"] = next_token
             try:
-                pagina = self._client.get_query_results(**kwargs)
+                page = self._client.get_query_results(**kwargs)
             except ClientError as exc:
-                raise InfrastructureError(f"No se pudieron leer los resultados: {exc}") from exc
+                raise InfrastructureError(f"Could not read the results: {exc}") from exc
 
-            nombres = [
+            names = [
                 col.get("Name", "").lower()
-                for col in pagina["ResultSet"]["ResultSetMetadata"]["ColumnInfo"]
+                for col in page["ResultSet"]["ResultSetMetadata"]["ColumnInfo"]
             ]
-            columnas = [self._mapear_columna(nombre) for nombre in nombres]
+            columns = [self._map_column(name) for name in names]
 
-            for fila in pagina["ResultSet"]["Rows"]:
-                datos = fila.get("Data", [])
-                # Athena repite la cabecera en cada página: se descarta.
-                if self._es_cabecera(nombres, datos):
+            for row in page["ResultSet"]["Rows"]:
+                data = row.get("Data", [])
+                # Athena repeats the header on every page: drop it.
+                if self._is_header(names, data):
                     continue
-                eventos.append(self._fila_a_evento(columnas, datos))
+                events.append(self._row_to_event(columns, data))
 
-            next_token = pagina.get("NextToken")
+            next_token = page.get("NextToken")
             if not next_token:
                 break
 
-        return eventos
+        return events
 
     @staticmethod
-    def _es_cabecera(nombres: list[str], datos: list[dict[str, Any]]) -> bool:
-        valores = [str(dato.get("VarCharValue", "")).lower() for dato in datos]
-        return valores == nombres
+    def _is_header(names: list[str], data: list[dict[str, Any]]) -> bool:
+        values = [str(cell.get("VarCharValue", "")).lower() for cell in data]
+        return values == names
 
     @staticmethod
-    def _mapear_columna(nombre: str) -> str:
-        return _COLUMNA_A_CLAVE.get(nombre, nombre)
+    def _map_column(name: str) -> str:
+        return _COLUMN_TO_KEY.get(name, name)
 
-    def _fila_a_evento(
-        self, columnas: list[str], datos: list[dict[str, Any]]
+    def _row_to_event(
+        self, columns: list[str], data: list[dict[str, Any]]
     ) -> dict[str, Any]:
-        evento: dict[str, Any] = {}
-        for columna, dato in zip(columnas, datos):
-            evento[columna] = self._convertir_valor(dato.get("VarCharValue"))
-        return evento
+        event: dict[str, Any] = {}
+        for column, cell in zip(columns, data):
+            event[column] = self._convert_value(cell.get("VarCharValue"))
+        return event
 
     @staticmethod
-    def _convertir_valor(valor: str | None) -> Any:
-        if valor is None:
+    def _convert_value(value: str | None) -> Any:
+        if value is None:
             return None
-        recortado = valor.strip()
-        if recortado.startswith(("{", "[")):
+        trimmed = value.strip()
+        if trimmed.startswith(("{", "[")):
             try:
-                return json.loads(recortado)
+                return json.loads(trimmed)
             except json.JSONDecodeError:
-                return valor
-        return valor
+                return value
+        return value

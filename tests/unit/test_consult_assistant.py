@@ -1,3 +1,4 @@
+import json
 from datetime import datetime
 
 import pytest
@@ -5,6 +6,11 @@ import pytest
 from tests.unit import fakes
 from src.application.consult_assistant import ConsultAssistant
 from src.shared.exceptions import RunNotFoundError
+from src.domain.entities.decision import Verdict, VerdictResult
+from src.domain.entities.finding import Finding
+from src.domain.entities.recommendation import (
+    RemediationAction, RiskLevel, Recommendation, RecommendationType,
+)
 from src.domain.entities.run import Run, RunMode, RunStatus
 from src.shared.exceptions import InfrastructureError
 
@@ -51,10 +57,10 @@ def test_history_forwarded(repo_with_run):
     use_case = ConsultAssistant(repo, chat)
     
     history = (
-        ("¿What was my initial score?", "23 points")
+        ("What was my initial score?", "23 points"),
     )
     
-    question = "¿And my final score?"
+    question = "And my final score?"
     
     use_case.execute("run-001", question, history)  
     
@@ -74,3 +80,51 @@ def test_chat_engine_error(repo_with_run):
         use_case.execute("run-001", "what is my score")
     
     assert len(chat.calls) == 1
+
+
+def test_context_contains_run_data(repo_with_run):
+    chat = fakes.FakeChatEngine(response="ok")
+    ConsultAssistant(repo_with_run, chat).execute("run-001", "What changed?")
+
+    context = json.loads(chat.calls[0][0])
+    assert context["status"] == "completed"
+    assert (context["score_before"], context["score_after"]) == (23, 44)
+    assert context["verdict"] is None
+    assert context["findings"]["total"] == 0
+    assert context["recommendations"] == {"by_type": {}, "by_status": {}}
+
+
+def test_context_only_summarizes_selected_run(repo_with_run):
+    run = repo_with_run.get_run("run-001")
+    run.task_token = "SECRET"
+    run.score_before, run.score_after = 0, None
+    run.verdict = Verdict(VerdictResult.ATTEMPT_BLOCKED, "medio", "SECRET")
+    repo_with_run.save_run(run)
+    for run_id in (run.run_id, "run-002"):
+        repo_with_run.save_finding(Finding(
+            finding_id="h1", run_id=run_id, event_id="e1", timestamp=run.created_at,
+            event_name="event", source_ip="SECRET", user_agent="SECRET",
+            mitre_technique="T1530", description="SECRET", confirmed=True,
+        ))
+        repo_with_run.save_recommendation(Recommendation(
+            rec_id="rec1", run_id=run_id, type=RecommendationType.ALARM,
+            description="SECRET", justification="SECRET", evidence_event_ids=[],
+            concrete_change="SECRET", risk_level=RiskLevel.MEDIUM,
+            action=RemediationAction.ALARM_ESCALATION,
+        ))
+
+    chat = fakes.FakeChatEngine(response="ok")
+    ConsultAssistant(repo_with_run, chat).execute(run.run_id, "What happened?")
+
+    raw = chat.calls[0][0]
+    assert "SECRET" not in raw
+    context = json.loads(raw)
+    assert context["score_before"] == 0
+    assert context["score_after"] is None
+    assert context["verdict"] == {"result": "intento_bloqueado", "severity": "medio"}
+    assert context["findings"] == {
+        "total": 1, "confirmed": 1, "pending": 0, "by_technique": {"T1530": 1},
+    }
+    assert context["recommendations"] == {
+        "by_type": {"alarma": 1}, "by_status": {"pendiente": 1},
+    }

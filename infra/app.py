@@ -1,4 +1,4 @@
-"""Aplicación CDK: `npx aws-cdk deploy` (ver README)."""
+"""CDK app: `npx aws-cdk deploy` (see the README)."""
 
 import os
 

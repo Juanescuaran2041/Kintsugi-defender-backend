@@ -1,18 +1,21 @@
-"""API handler HTTP para Kintsugi Defender (G4, tarea 4.1).
+"""HTTP API handler for Kintsugi Defender (G4, task 4.1).
 
-Expone los 9 endpoints del contrato de design.md sobre API Gateway:
-- POST /runs                      -> crea Run e inicia Step Functions (202)
-- GET  /runs/{runId}/status       -> polling de estado (tecnicas, decisiones, veredicto)
-- GET  /runs/{runId}/timeline     -> lista de hallazgos
-- GET  /runs/{runId}/recommendations -> lista de recomendaciones
-- POST /runs/{runId}/recommendations/{recId}/approve  -> aprobar (200 / 409)
-- POST /runs/{runId}/recommendations/{recId}/reject   -> rechazar (200)
-- POST /runs/{runId}/verify-evidence                  -> sellar + verificar (200 / 422)
-- POST /killswitch                          -> activar kill switch (200)
-- GET  /runs/{runId}/score                  -> puntaje antes/despues (200 / 422)
+Exposes the 9 endpoints of the design.md contract over API Gateway:
+- POST /runs                         -> create a Run and start Step Functions (202)
+- GET  /runs/{runId}/status          -> status polling (techniques, decisions, verdict)
+- GET  /runs/{runId}/timeline        -> list of findings
+- GET  /runs/{runId}/recommendations -> list of recommendations
+- POST /runs/{runId}/recommendations/{recId}/approve  -> approve (200 / 409)
+- POST /runs/{runId}/recommendations/{recId}/reject   -> reject (200)
+- POST /runs/{runId}/verify-evidence                  -> seal + verify (200 / 422)
+- POST /killswitch                   -> engage the kill switch (200)
+- GET  /runs/{runId}/score           -> score before/after (200 / 422)
 
-Valida el token de operador en Authorization: Bearer (D12).
-Nunca expone stack traces al cliente (D4: 400/401/404/409/422 sin traces).
+Validates the operator token in Authorization: Bearer (D12).
+It never exposes a stack trace to the client (D4: 400/401/404/409/422, no traces).
+
+The response body keys stay in Spanish: they are the wire contract the dashboard
+already consumes.
 """
 
 from __future__ import annotations
@@ -23,19 +26,19 @@ import uuid
 from datetime import datetime, timezone
 from typing import Any, Callable
 
-from src.application.aplicar_recomendaciones import (
-    AplicarRecomendaciones,
+from src.application.apply_recommendations import (
+    ApplyRecommendations,
     UnapprovedRecommendationError,
 )
-from src.application.aprobar_recomendacion import (
-    AprobarRecomendacion,
-    RecomendacionNoEncontradaError,
-    RecomendacionYaDecididaError,
+from src.application.approve_recommendation import (
+    ApproveRecommendation,
+    RecommendationNotFoundError,
+    RecommendationAlreadyDecidedError,
 )
-from src.application.verificar_evidencia import VerificarEvidencia
-from src.domain.entities.decision import DecisionAtacante, DecisionAtacanteOrigen, Veredicto, VeredictoResultado
+from src.application.verify_evidence import VerifyEvidence
+from src.domain.entities.decision import AttackerDecision, AttackerDecisionSource, Verdict, VerdictResult
 from src.domain.entities.run import Run, RunMode, RunStatus
-from src.domain.entities.tecnica_ataque import CATALOGO, Fase, TecnicaID
+from src.domain.entities.attack_technique import CATALOG, Phase, TechniqueID
 from src.domain.ports.evidence_store import EvidenceStore
 from src.domain.ports.kill_switch_port import KillSwitchPort
 from src.domain.ports.log_query_port import LogQueryPort
@@ -62,7 +65,7 @@ VALID_MODES = {"live", "replay"}
 
 
 class _ApiError(Exception):
-    """Error controlado de la API: se traduce a HTTP sin stack trace."""
+    """A handled API error: it maps to an HTTP status with no stack trace."""
 
     def __init__(
         self,
@@ -81,7 +84,7 @@ class _ApiError(Exception):
 
 
 class ApiHandler:
-    """Handler de la API HTTP. Todas las dependencias se inyectan para testing."""
+    """HTTP API handler. Every dependency is injected for testing."""
 
     def __init__(
         self,
@@ -102,41 +105,41 @@ class ApiHandler:
         self._validate_token = validate_token
         self._resume_workflow = resume_workflow
 
-        # Casos de uso (inyección de puertos).
-        self._aprobar = AprobarRecomendacion(run_repository)
-        self._aplicar = AplicarRecomendaciones(run_repository, remediation_port)
-        self._verificar_evidencia = VerificarEvidencia(run_repository, evidence_store)
-        self._ejecutar_ataque = None  # type: ignore[assignment]
-        self._investigar_incidente = None  # type: ignore[assignment]
-        self._generar_recomendacion = None  # type: ignore[assignment]
+        # Use cases (ports injected).
+        self._approve = ApproveRecommendation(run_repository)
+        self._apply = ApplyRecommendations(run_repository, remediation_port)
+        self._verify_evidence = VerifyEvidence(run_repository, evidence_store)
+        self._execute_attack = None  # type: ignore[assignment]
+        self._investigate_incident = None  # type: ignore[assignment]
+        self._generate_recommendation = None  # type: ignore[assignment]
 
         self._reasoning_engine = reasoning_engine
         self._log_query = log_query
 
-    # --- Punto de entrada Lambda -------------------------------------------
+    # --- Lambda entry point --------------------------------------------------
 
     def lambda_handler(self, event: dict[str, Any], context: Any) -> dict[str, Any]:
-        """Entry point de AWS Lambda (API Gateway HTTP API, formato 1.0 o 2.0)."""
+        """AWS Lambda entry point (API Gateway HTTP API, format 1.0 or 2.0)."""
         try:
             method, path, headers, body, path_params = self._parse_event(event)
-        except Exception as exc:  # noqa: BLE001 - evento mal formado
-            logger.warning("Evento no parseable: %s", exc)
+        except Exception as exc:  # noqa: BLE001 - malformed event
+            logger.warning("Could not parse the event: %s", exc)
             return self._response(400, {
                 "error": "VALIDATION_ERROR",
-                "message": "Evento de entrada inválido",
+                "message": "Invalid input event",
             })
 
-        # CORS preflight: nunca valida token.
+        # CORS preflight: never validates the token.
         if method == "OPTIONS":
             return self._response(200, {})
 
-        # Validacion de token de operador (D12).
+        # Operator token validation (D12).
         auth = headers.get("authorization") or headers.get("Authorization")
-        token = self._extraer_token_bearer(auth)
+        token = self._extract_bearer_token(auth)
         if not self._validate_token(token):
             return self._response(401, {
                 "error": "UNAUTHORIZED",
-                "message": "Falta o es inválido el token de operador",
+                "message": "The operator token is missing or invalid",
             })
 
         try:
@@ -151,24 +154,24 @@ class ApiHandler:
             run_id = exc.args[0] if exc.args else str(exc)
             return self._response(404, {
                 "error": "NOT_FOUND",
-                "message": f"Run '{run_id}' no encontrado.",
+                "message": f"Run '{run_id}' not found.",
             })
         except UnapprovedRecommendationError:
             return self._response(400, {
                 "error": "VALIDATION_ERROR",
-                "message": "No hay recomendaciones aprobadas para aplicar en este run.",
+                "message": "There are no approved recommendations to apply on this run.",
             })
-        except RecomendacionYaDecididaError as exc:
+        except RecommendationAlreadyDecidedError as exc:
             rec_id = exc.args[0] if exc.args else str(exc)
             return self._response(409, {
                 "error": "ALREADY_DECIDED",
-                "message": f"La recomendacion '{rec_id}' ya tiene una decisión registrada.",
+                "message": f"Recommendation '{rec_id}' already carries a decision.",
             })
-        except RecomendacionNoEncontradaError as exc:
+        except RecommendationNotFoundError as exc:
             rec_id = exc.args[0] if exc.args else str(exc)
             return self._response(404, {
                 "error": "NOT_FOUND",
-                "message": f"Recomendacion '{rec_id}' no encontrada.",
+                "message": f"Recommendation '{rec_id}' not found.",
             })
         except ValidationError as exc:
             return self._response(400, {
@@ -176,11 +179,11 @@ class ApiHandler:
                 "message": str(exc),
                 "field": exc.field,
             })
-        except Exception as exc:  # noqa: BLE001 - nunca filtrar stack trace al cliente
-            logger.exception("Error no controlado en API handler")
+        except Exception as exc:  # noqa: BLE001 - never leak a stack trace to the client
+            logger.exception("Unhandled error in the API handler")
             return self._response(500, {
                 "error": "INTERNAL_ERROR",
-                "message": "Error interno del servidor.",
+                "message": "Internal server error.",
             })
 
     # --- Dispatch -----------------------------------------------------------
@@ -203,11 +206,11 @@ class ApiHandler:
         run_id = path_params.get("runId")
         rec_id = path_params.get("recId")
 
-        # Fallback: extraer run_id del path si API Gateway no lo inserto en pathParameters.
+        # Fallback: pull run_id out of the path when API Gateway did not put it in pathParameters.
         if run_id is None and path.startswith("/runs/"):
-            partes = path.strip("/").split("/")
-            if len(partes) >= 2:
-                run_id = partes[1]
+            parts = path.strip("/").split("/")
+            if len(parts) >= 2:
+                run_id = parts[1]
 
         if run_id:
             if method == "GET" and path == f"/runs/{run_id}/status":
@@ -233,12 +236,12 @@ class ApiHandler:
             if method == "GET" and path == f"/runs/{run_id}/score":
                 return self._handle_get_score(run_id)
 
-        raise _ApiError(404, "NOT_FOUND", "Endpoint no encontrado.")
+        raise _ApiError(404, "NOT_FOUND", "Endpoint not found.")
 
     # --- Endpoints ----------------------------------------------------------
 
     def _handle_post_runs(self, body: Any) -> dict[str, Any]:
-        """POST /runs - Crea un run e inicia Step Functions (202)."""
+        """POST /runs - creates a run and starts Step Functions (202)."""
         mode_str = "live"
         if isinstance(body, dict):
             mode_str = str(body.get("mode", "live")).strip().lower()
@@ -251,42 +254,42 @@ class ApiHandler:
 
         if mode_str not in VALID_MODES:
             raise _ApiError(400, "VALIDATION_ERROR",
-                "El campo 'mode' debe ser 'live' o 'replay'.", field="mode")
+                "The 'mode' field must be 'live' or 'replay'.", field="mode")
 
         run_id = str(uuid.uuid4())
-        ahora = datetime.now(timezone.utc)
+        now = datetime.now(timezone.utc)
         mode = RunMode.LIVE if mode_str == "live" else RunMode.REPLAY
 
         run = Run(
             run_id=run_id,
             mode=mode,
             status=RunStatus.PENDING,
-            created_at=ahora,
-            updated_at=ahora,
+            created_at=now,
+            updated_at=now,
         )
         self._repo.save_run(run)
 
         execution_arn = self._start_execution({"run_id": run_id, "mode": mode_str})
         run.execution_arn = execution_arn
-        run.updated_at = ahora
+        run.updated_at = now
         self._repo.save_run(run)
 
         return self._response(202, {
             "run_id": run_id,
             "execution_arn": execution_arn,
             "status": "pending",
-            "created_at": ahora.isoformat(),
+            "created_at": now.isoformat(),
         })
 
     def _handle_get_status(self, run_id: str) -> dict[str, Any]:
-        """GET /runs/{runId}/status - Polling de estado."""
+        """GET /runs/{runId}/status - status polling."""
         run = self._repo.get_run(run_id)
         if run is None:
             raise RunNotFoundError(run_id)
 
-        tecnicas = self._construir_tecnicas(run_id)
-        decisiones = self._serializar_decisiones(run_id)
-        veredicto = self._serializar_veredicto(run)
+        techniques = self._build_techniques(run_id)
+        decisions = self._serialize_decisions(run_id)
+        verdict = self._serialize_verdict(run)
 
         return self._response(200, {
             "run_id": run.run_id,
@@ -297,115 +300,115 @@ class ApiHandler:
             "updated_at": run.updated_at.isoformat() if run.updated_at else None,
             "score_before": run.score_before,
             "score_after": run.score_after,
-            "tecnicas": tecnicas,
-            "decisiones": decisiones,
-            "veredicto": veredicto,
+            "tecnicas": techniques,
+            "decisiones": decisions,
+            "veredicto": verdict,
         })
 
     def _handle_get_timeline(self, run_id: str) -> dict[str, Any]:
-        """GET /runs/{runId}/timeline - Linea de tiempo de hallazgos."""
+        """GET /runs/{runId}/timeline - timeline of findings."""
         run = self._repo.get_run(run_id)
         if run is None:
             raise RunNotFoundError(run_id)
 
-        hallazgos = self._repo.list_hallazgos(run_id)
+        findings = self._repo.list_findings(run_id)
         timeline = [
             {
-                "hallazgo_id": h.hallazgo_id,
+                "hallazgo_id": h.finding_id,
                 "event_id": h.event_id,
                 "timestamp": h.timestamp,
                 "event_name": h.event_name,
                 "source_ip": h.source_ip,
                 "user_agent": h.user_agent,
-                "tecnica_mitre": h.tecnica_mitre,
-                "descripcion": h.descripcion,
+                "tecnica_mitre": h.mitre_technique,
+                "descripcion": h.description,
             }
-            for h in hallazgos
+            for h in findings
         ]
         timeline.sort(key=lambda e: e["timestamp"] or "")
         return self._response(200, {"run_id": run_id, "timeline": timeline})
 
     def _handle_get_recommendations(self, run_id: str) -> dict[str, Any]:
-        """GET /runs/{runId}/recommendations - Lista de recomendaciones."""
+        """GET /runs/{runId}/recommendations - list of recommendations."""
         run = self._repo.get_run(run_id)
         if run is None:
             raise RunNotFoundError(run_id)
 
-        recomendaciones = self._repo.list_recomendaciones(run_id)
+        recommendations = self._repo.list_recommendations(run_id)
         data = [
             {
                 "rec_id": r.rec_id,
-                "tipo": r.tipo.value,
-                "descripcion": r.descripcion,
-                "justificacion": r.justificacion,
-                "evidencia_event_ids": r.evidencia_event_ids,
-                "cambio_concreto": r.cambio_concreto,
-                "nivel_riesgo": r.nivel_riesgo.value,
-                "estado": r.estado.value,
+                "tipo": r.type.value,
+                "descripcion": r.description,
+                "justificacion": r.justification,
+                "evidencia_event_ids": r.evidence_event_ids,
+                "cambio_concreto": r.concrete_change,
+                "nivel_riesgo": r.risk_level.value,
+                "estado": r.status.value,
             }
-            for r in recomendaciones
+            for r in recommendations
         ]
         return self._response(200, {"run_id": run_id, "recommendations": data})
 
     def _handle_post_approve(self, run_id: str, rec_id: str, body: Any) -> dict[str, Any]:
         """POST /runs/{runId}/recommendations/{recId}/approve."""
-        operator_id = self._obtener_operator_id(body)
-        resultado = self._aprobar.aprobar(run_id, rec_id, operator_id)
-        self._reanudar_si_completo(run_id, resultado.todas_decididas)
+        operator_id = self._extract_operator_id(body)
+        result = self._approve.approve(run_id, rec_id, operator_id)
+        self._resume_if_complete(run_id, result.all_decided)
         return self._response(200, {
-            "rec_id": resultado.rec_id,
-            "estado": resultado.estado.value,
-            "operator_id": resultado.operador_id,
-            "decision_timestamp": resultado.decision_timestamp,
+            "rec_id": result.rec_id,
+            "estado": result.status.value,
+            "operator_id": result.operator_id,
+            "decision_timestamp": result.decision_timestamp,
         })
 
     def _handle_post_reject(self, run_id: str, rec_id: str, body: Any) -> dict[str, Any]:
         """POST /runs/{runId}/recommendations/{recId}/reject."""
-        operator_id = self._obtener_operator_id(body)
-        motivo = body.get("reason") if isinstance(body, dict) else None
-        resultado = self._aprobar.rechazar(run_id, rec_id, operator_id, motivo)
-        self._reanudar_si_completo(run_id, resultado.todas_decididas)
+        operator_id = self._extract_operator_id(body)
+        reason = body.get("reason") if isinstance(body, dict) else None
+        result = self._approve.reject(run_id, rec_id, operator_id, reason)
+        self._resume_if_complete(run_id, result.all_decided)
         return self._response(200, {
-            "rec_id": resultado.rec_id,
-            "estado": resultado.estado.value,
-            "operator_id": resultado.operador_id,
-            "decision_timestamp": resultado.decision_timestamp,
+            "rec_id": result.rec_id,
+            "estado": result.status.value,
+            "operator_id": result.operator_id,
+            "decision_timestamp": result.decision_timestamp,
         })
 
     def _handle_post_verify_evidence(self, run_id: str) -> dict[str, Any]:
-        """POST /runs/{runId}/verify-evidence - Sellar y verificar evidencia."""
-        resultado = self._verificar_evidencia.ejecutar(run_id)
-        if resultado.integridad == "alterada":
+        """POST /runs/{runId}/verify-evidence - seal and verify the evidence."""
+        result = self._verify_evidence.execute(run_id)
+        if result.integrity == "tampered":
             raise _ApiError(
                 422, "EVIDENCE_TAMPERED",
-                "El hash recalculado no coincide con el manifiesto.",
+                "The recomputed hash does not match the manifest.",
                 extra={
-                    "sha256_stored": resultado.sha256_stored,
-                    "sha256_calculated": resultado.sha256_calculated,
+                    "sha256_stored": result.sha256_stored,
+                    "sha256_calculated": result.sha256_calculated,
                 },
             )
         return self._response(200, {
             "run_id": run_id,
-            "evidencia_id": resultado.evidencia.evidencia_id,
-            "sha256_stored": resultado.sha256_stored,
-            "sha256_calculated": resultado.sha256_calculated,
-            "integrity": resultado.integridad,
-            "sealed_at": resultado.sealed_at,
+            "evidencia_id": result.evidence.evidence_id,
+            "sha256_stored": result.sha256_stored,
+            "sha256_calculated": result.sha256_calculated,
+            "integrity": result.integrity,
+            "sealed_at": result.sealed_at,
         })
 
     def _handle_post_killswitch(self, body: Any) -> dict[str, Any]:
-        """POST /killswitch - Activar Kill Switch."""
-        operator_id = self._obtener_operator_id(body)
+        """POST /killswitch - engage the kill switch."""
+        operator_id = self._extract_operator_id(body)
         self._kill_switch.activate()
-        ahora = datetime.now(timezone.utc)
+        now = datetime.now(timezone.utc)
         return self._response(200, {
             "killswitch": "activated",
-            "activated_at": ahora.isoformat(),
+            "activated_at": now.isoformat(),
             "operator_id": operator_id,
         })
 
     def _handle_get_score(self, run_id: str) -> dict[str, Any]:
-        """GET /runs/{runId}/score - Puntaje antes/despues."""
+        """GET /runs/{runId}/score - score before/after."""
         run = self._repo.get_run(run_id)
         if run is None:
             raise RunNotFoundError(run_id)
@@ -413,125 +416,125 @@ class ApiHandler:
         if run.score_after is None or run.score_before is None:
             raise _ApiError(
                 422, "SCORE_NOT_READY",
-                "El Run aun no ha completado el ciclo completo.",
+                "The run has not finished the full cycle yet.",
             )
-        detalle = run.score_breakdown or {}
+        detail = run.score_breakdown or {}
         return self._response(200, {
             "run_id": run_id,
             "score_before": run.score_before,
             "score_after": run.score_after,
             "delta": run.score_after - run.score_before,
             "breakdown": {
-                clave: detalle.get(f"{clave}_after", 0.0)
-                for clave in ("cobertura", "reduccion", "deteccion")
+                key: detail.get(f"{key}_after", 0.0)
+                for key in ("cobertura", "reduccion", "deteccion")
             },
         })
 
-    # --- Helpers internos ---------------------------------------------------
+    # --- Internal helpers -----------------------------------------------------
 
-    def _reanudar_si_completo(self, run_id: str, todas_decididas: bool) -> None:
-        """Con la última decisión se reanuda el workflow en WaitApproval (D8)."""
-        run = self._repo.get_run(run_id) if todas_decididas else None
+    def _resume_if_complete(self, run_id: str, all_decided: bool) -> None:
+        """The last decision resumes the workflow at WaitApproval (D8)."""
+        run = self._repo.get_run(run_id) if all_decided else None
         if run is not None and run.task_token:
             self._resume_workflow(run.task_token)
 
-    def _construir_tecnicas(self, run_id: str) -> list[dict[str, Any]]:
-        """Mapea tecnicas initial/reattack + decisiones al formato D15."""
-        tecnicas_initial = self._repo.list_tecnicas(run_id, Fase.INITIAL)
-        tecnicas_reattack = self._repo.list_tecnicas(run_id, Fase.REATTACK)
+    def _build_techniques(self, run_id: str) -> list[dict[str, Any]]:
+        """Maps the initial/reattack techniques plus decisions into the D15 shape."""
+        initial_techniques = self._repo.list_techniques(run_id, Phase.INITIAL)
+        reattack_techniques = self._repo.list_techniques(run_id, Phase.REATTACK)
 
-        estado_por_tecnica: dict[str, dict[str, str | None]] = {}
-        for tecnica_id, _, _ in CATALOGO:
-            estado_por_tecnica[tecnica_id.value] = {"inicial": None, "reataque": None}
+        status_by_technique: dict[str, dict[str, str | None]] = {}
+        for technique_id, _, _ in CATALOG:
+            status_by_technique[technique_id.value] = {"inicial": None, "reataque": None}
 
-        for t in tecnicas_initial:
-            estado_por_tecnica[t.tecnica_id]["inicial"] = (
+        for t in initial_techniques:
+            status_by_technique[t.technique_id]["inicial"] = (
                 t.status.value if hasattr(t.status, "value") else t.status
             )
-        for t in tecnicas_reattack:
-            estado_por_tecnica[t.tecnica_id]["reataque"] = (
+        for t in reattack_techniques:
+            status_by_technique[t.technique_id]["reataque"] = (
                 t.status.value if hasattr(t.status, "value") else t.status
             )
 
-        decisiones_initial = {
-            d.tecnica_propuesta: d
-            for d in self._repo.list_decisiones(run_id, "initial")
+        initial_decisions = {
+            d.proposed_technique: d
+            for d in self._repo.list_decisions(run_id, "initial")
         }
-        decisiones_reattack = {
-            d.tecnica_propuesta: d
-            for d in self._repo.list_decisiones(run_id, "reattack")
+        reattack_decisions = {
+            d.proposed_technique: d
+            for d in self._repo.list_decisions(run_id, "reattack")
         }
 
-        resultado: list[dict[str, Any]] = []
-        for tecnica_id, nombre, descripcion in CATALOGO:
-            clave = tecnica_id.value
-            estados = estado_por_tecnica[clave]
-            decision = decisiones_reattack.get(clave) or decisiones_initial.get(clave)
-            explicacion = decision.razonamiento if decision else None
-            resultado.append({
-                "id": clave,
-                "inicial": estados["inicial"],
-                "reataque": estados["reataque"],
-                "explicacion": explicacion,
+        result: list[dict[str, Any]] = []
+        for technique_id, name, description in CATALOG:
+            key = technique_id.value
+            statuses = status_by_technique[key]
+            decision = reattack_decisions.get(key) or initial_decisions.get(key)
+            explanation = decision.reasoning if decision else None
+            result.append({
+                "id": key,
+                "inicial": statuses["inicial"],
+                "reataque": statuses["reataque"],
+                "explicacion": explanation,
             })
-        return resultado
+        return result
 
-    def _serializar_decisiones(self, run_id: str) -> list[dict[str, Any]]:
-        """Serializa las decisiones del atacante (bitacora)."""
-        decisiones: list[dict[str, Any]] = []
-        for fase in ("initial", "reattack"):
-            for d in self._repo.list_decisiones(run_id, fase):
-                decisiones.append({
-                    "paso": d.paso,
-                    "fase": d.fase,
-                    "observacion": d.observacion,
-                    "razonamiento": d.razonamiento,
-                    "tecnica_propuesta": d.tecnica_propuesta,
-                    "aceptada": d.aceptada,
-                    "motivo_rechazo": d.motivo_rechazo,
-                    "origen": d.origen.value if d.origen else None,
-                    "resultado": d.resultado,
+    def _serialize_decisions(self, run_id: str) -> list[dict[str, Any]]:
+        """Serializes the attacker decisions (the log book)."""
+        decisions: list[dict[str, Any]] = []
+        for phase in ("initial", "reattack"):
+            for d in self._repo.list_decisions(run_id, phase):
+                decisions.append({
+                    "paso": d.step,
+                    "fase": d.phase,
+                    "observacion": d.observation,
+                    "razonamiento": d.reasoning,
+                    "tecnica_propuesta": d.proposed_technique,
+                    "aceptada": d.accepted,
+                    "motivo_rechazo": d.rejection_reason,
+                    "origen": d.source.value if d.source else None,
+                    "resultado": d.result,
                     "timestamp": d.timestamp.isoformat() if d.timestamp else None,
                 })
-        decisiones.sort(key=lambda d: (d["fase"], d["paso"]))
-        return decisiones
+        decisions.sort(key=lambda d: (d["fase"], d["paso"]))
+        return decisions
 
     @staticmethod
-    def _serializar_veredicto(run: Any) -> dict[str, Any] | None:
-        """Serializa el veredicto del defensor."""
-        if run.veredicto is None:
+    def _serialize_verdict(run: Any) -> dict[str, Any] | None:
+        """Serializes the defender verdict."""
+        if run.verdict is None:
             return None
-        v = run.veredicto
+        v = run.verdict
         return {
-            "resultado": v.resultado.value if v.resultado else None,
-            "severidad": v.severidad,
-            "resumen": v.resumen,
-            "tecnicas": list(v.tecnicas),
-            "evidencia_event_ids": list(v.evidencia_event_ids),
+            "resultado": v.result.value if v.result else None,
+            "severidad": v.severity,
+            "resumen": v.summary,
+            "tecnicas": list(v.techniques),
+            "evidencia_event_ids": list(v.evidence_event_ids),
         }
 
     @staticmethod
-    def _obtener_operator_id(body: Any) -> str:
-        """Extrae operator_id del cuerpo de la petición."""
+    def _extract_operator_id(body: Any) -> str:
+        """Pulls operator_id out of the request body."""
         if isinstance(body, dict):
             return str(body.get("operator_id", ""))
         return ""
 
     @staticmethod
-    def _extraer_token_bearer(auth: str | None) -> str | None:
-        """Extrae el token Bearer del header Authorization."""
+    def _extract_bearer_token(auth: str | None) -> str | None:
+        """Pulls the Bearer token out of the Authorization header."""
         if not auth:
             return None
-        partes = auth.strip().split()
-        if len(partes) == 2 and partes[0].lower() == "bearer":
-            return partes[1]
+        parts = auth.strip().split()
+        if len(parts) == 2 and parts[0].lower() == "bearer":
+            return parts[1]
         return None
 
-    # --- Parseo de evento API Gateway --------------------------------------
+    # --- API Gateway event parsing --------------------------------------------
 
     @staticmethod
     def _parse_event(event: dict[str, Any]) -> tuple[str, str, dict[str, str], Any, dict[str, str]]:
-        """Parsea un evento de API Gateway (formato 1.0 o 2.0)."""
+        """Parses an API Gateway event (format 1.0 or 2.0)."""
         if "requestContext" in event and "http" in event.get("requestContext", {}):
             method = event["requestContext"]["http"].get("method", "")
             path = event.get("rawPath", "")
@@ -553,7 +556,7 @@ class ApiHandler:
 
     @staticmethod
     def _decode_body(body_raw: Any, is_b64: bool) -> Any:
-        """Decodifica el cuerpo de la petición (base64 opcional, JSON o texto)."""
+        """Decodes the request body (optional base64, then JSON or plain text)."""
         if body_raw is None:
             return None
         if is_b64:
@@ -569,11 +572,11 @@ class ApiHandler:
                 return body_raw
         return body_raw
 
-    # --- Respuesta ----------------------------------------------------------
+    # --- Response --------------------------------------------------------------
 
     @staticmethod
     def _response(status_code: int, body: Any) -> dict[str, Any]:
-        """Construye una respuesta HTTP con headers CORS."""
+        """Builds an HTTP response with the CORS headers."""
         return {
             "statusCode": status_code,
             "headers": dict(CORS_HEADERS),

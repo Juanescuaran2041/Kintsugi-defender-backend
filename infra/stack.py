@@ -1,4 +1,4 @@
-"""Stack único de Kintsugi Defender: laboratorio, datos, aplicación y sitio."""
+"""The single Kintsugi Defender stack: lab, data, application and site."""
 
 import json
 from pathlib import Path
@@ -24,13 +24,13 @@ from aws_cdk import aws_stepfunctions as sfn
 from aws_cdk import aws_stepfunctions_tasks as tasks
 from constructs import Construct
 
-RAIZ = Path(__file__).resolve().parents[1]
-MODELO = "us.anthropic.claude-haiku-4-5-20251001-v1:0"
-# En cuentas nuevas la cuota de Bedrock puede ser 0 en una región y no en otra.
-REGION_MODELO = "us-west-2"
-USUARIO_SENUELO = "kintsugi-decoy"
-OBJETO_SENUELO = "datos-senuelo.json"
-# Deben coincidir con TECNICA_TARGET_ARN de los adaptadores de ataque.
+ROOT = Path(__file__).resolve().parents[1]
+MODEL = "us.anthropic.claude-haiku-4-5-20251001-v1:0"
+# On new accounts the Bedrock quota can be 0 in one region and not in another.
+MODEL_REGION = "us-west-2"
+DECOY_USER_NAME = "kintsugi-decoy"
+DECOY_OBJECT_KEY = "decoy-data.json"
+# These must match TECHNIQUE_TARGET_ARN in the attack adapters.
 ALLOWLIST = [
     "arn:aws:sts::*:get-caller-identity",
     "arn:aws:iam::*:user",
@@ -38,7 +38,7 @@ ALLOWLIST = [
     "arn:aws:s3:::decoy/*",
     "arn:aws:iam::*:policy",
 ]
-COLUMNAS_EVENTO = [
+EVENT_COLUMNS = [
     "eventid", "eventtime", "eventname", "eventsource", "awsregion", "sourceipaddress",
     "useragent", "useridentity", "resources", "requestid", "errorcode", "errormessage",
     "eventtype", "recipientaccountid",
@@ -48,18 +48,18 @@ COLUMNAS_EVENTO = [
 class KintsugiStack(Stack):
     def __init__(self, scope: Construct, construct_id: str, **kwargs) -> None:
         super().__init__(scope, construct_id, **kwargs)
-        simulado = self.node.try_get_context("simulated_lab") == "1"
+        simulated = self.node.try_get_context("simulated_lab") == "1"
         web_dist = self.node.try_get_context("web_dist")
 
-        senuelo = self._bucket("Senuelo")
-        datos = self._bucket("Datos")
-        rastro = self._bucket("Rastro")
-        evidencia = s3.Bucket(
-            self, "Evidencia", object_lock_enabled=True, enforce_ssl=True,
+        decoy = self._bucket("Decoy")
+        data = self._bucket("Data")
+        trail_logs = self._bucket("TrailLogs")
+        evidence = s3.Bucket(
+            self, "Evidence", object_lock_enabled=True, enforce_ssl=True,
             block_public_access=s3.BlockPublicAccess.BLOCK_ALL,
-            removal_policy=RemovalPolicy.DESTROY,  # scripts/teardown.py la vacía antes
+            removal_policy=RemovalPolicy.DESTROY,  # scripts/teardown.py empties it first
         )
-        tabla = dynamodb.Table(
+        table = dynamodb.Table(
             self, "Runs",
             partition_key=dynamodb.Attribute(name="PK", type=dynamodb.AttributeType.STRING),
             sort_key=dynamodb.Attribute(name="SK", type=dynamodb.AttributeType.STRING),
@@ -67,9 +67,9 @@ class KintsugiStack(Stack):
             removal_policy=RemovalPolicy.DESTROY,
         )
 
-        clave_senuelo = self._usuario_senuelo(senuelo)
+        decoy_key = self._decoy_user(decoy)
         token = secretsmanager.Secret(
-            self, "TokenOperador", secret_name="kintsugi/operator-token",
+            self, "OperatorToken", secret_name="kintsugi/operator-token",
             generate_secret_string=secretsmanager.SecretStringGenerator(
                 password_length=40, exclude_punctuation=True
             ),
@@ -77,61 +77,61 @@ class KintsugiStack(Stack):
         kill_switch = ssm.StringParameter(
             self, "KillSwitch", parameter_name="/kintsugi/killswitch", string_value="0"
         )
-        self._athena(datos, rastro)
+        self._athena(data, trail_logs)
 
         s3deploy.BucketDeployment(
-            self, "ObjetoSenuelo", destination_bucket=senuelo,
-            sources=[s3deploy.Source.json_data(OBJETO_SENUELO, {"aviso": "dato ficticio de laboratorio"})],
+            self, "DecoyObject", destination_bucket=decoy,
+            sources=[s3deploy.Source.json_data(DECOY_OBJECT_KEY, {"notice": "fictitious lab data"})],
         )
-        eventos = json.loads((RAIZ / "tests/fixtures/cloudtrail_replay.json").read_text(encoding="utf-8"))
+        events = json.loads((ROOT / "tests/fixtures/cloudtrail_replay.json").read_text(encoding="utf-8"))
         s3deploy.BucketDeployment(
-            self, "DatasetReplay", destination_bucket=datos, destination_key_prefix="replay",
-            sources=[s3deploy.Source.data("cloudtrail.jsonl", "\n".join(json.dumps(e) for e in eventos))],
+            self, "DatasetReplay", destination_bucket=data, destination_key_prefix="replay",
+            sources=[s3deploy.Source.data("cloudtrail.jsonl", "\n".join(json.dumps(e) for e in events))],
         )
-        trail = cloudtrail.Trail(self, "Trail", bucket=rastro, is_multi_region_trail=True)
-        trail.add_s3_event_selector([cloudtrail.S3EventSelector(bucket=senuelo)])
+        trail = cloudtrail.Trail(self, "Trail", bucket=trail_logs, is_multi_region_trail=True)
+        trail.add_s3_event_selector([cloudtrail.S3EventSelector(bucket=decoy)])
 
-        entorno = {
+        env = {
             "LAB_ACCOUNT_ID": self.account,
             "ALLOWLIST_ARNS": json.dumps(ALLOWLIST),
-            "BEDROCK_MODEL_ID": MODELO,
-            "BEDROCK_REGION": REGION_MODELO,
-            "REPLAY_DATASET_S3_PATH": f"s3://{datos.bucket_name}/replay",
-            "RUNS_TABLE": tabla.table_name,
-            "EVIDENCE_BUCKET": evidencia.bucket_name,
-            "DECOY_BUCKET": senuelo.bucket_name,
-            "DECOY_USER_NAME": USUARIO_SENUELO,
+            "BEDROCK_MODEL_ID": MODEL,
+            "BEDROCK_REGION": MODEL_REGION,
+            "REPLAY_DATASET_S3_PATH": f"s3://{data.bucket_name}/replay",
+            "RUNS_TABLE": table.table_name,
+            "EVIDENCE_BUCKET": evidence.bucket_name,
+            "DECOY_BUCKET": decoy.bucket_name,
+            "DECOY_USER_NAME": DECOY_USER_NAME,
             "CLOUDTRAIL_POLL_TIMEOUT_SECONDS": "300",
-            "SIMULATED_LAB": "1" if simulado else "0",
+            "SIMULATED_LAB": "1" if simulated else "0",
             "LLM_SECRET_ID": "kintsugi/llm",
         }
-        codigo = lambda_.Code.from_asset(str(RAIZ), exclude=["*", "!src", "!src/**", "**/__pycache__"])
+        code = lambda_.Code.from_asset(str(ROOT), exclude=["*", "!src", "!src/**", "**/__pycache__"])
 
-        tarea = self._funcion("Tarea", "src.adapters.inbound.lambdas.task", codigo, entorno, Duration.minutes(15))
-        api_fn = self._funcion("Api", "src.adapters.inbound.lambdas.api", codigo, entorno, Duration.seconds(29))
+        task_fn = self._function("Task", "src.adapters.inbound.lambdas.task", code, env, Duration.minutes(15))
+        api_fn = self._function("Api", "src.adapters.inbound.lambdas.api", code, env, Duration.seconds(29))
 
-        maquina = self._flujo(tarea)
-        api_fn.add_environment("STATE_MACHINE_ARN", maquina.state_machine_arn)
-        maquina.grant_start_execution(api_fn)
-        maquina.grant_task_response(api_fn)
+        machine = self._workflow(task_fn)
+        api_fn.add_environment("STATE_MACHINE_ARN", machine.state_machine_arn)
+        machine.grant_start_execution(api_fn)
+        machine.grant_task_response(api_fn)
 
-        for fn in (tarea, api_fn):
-            tabla.grant_read_write_data(fn)
-            evidencia.grant_read_write(fn)
+        for fn in (task_fn, api_fn):
+            table.grant_read_write_data(fn)
+            evidence.grant_read_write(fn)
             fn.add_to_role_policy(iam.PolicyStatement(
-                actions=["s3:PutObjectRetention"], resources=[evidencia.arn_for_objects("*")]
+                actions=["s3:PutObjectRetention"], resources=[evidence.arn_for_objects("*")]
             ))
             kill_switch.grant_read(fn)
             kill_switch.grant_write(fn)
         token.grant_read(api_fn)
-        # Vacío hasta que scripts/set_llm.py guarde un proveedor de respaldo.
+        # Empty until scripts/set_llm.py stores a fallback provider.
         llm = secretsmanager.Secret(
-            self, "LlmExterno", secret_name="kintsugi/llm",
+            self, "ExternalLlm", secret_name="kintsugi/llm",
             secret_string_value=SecretValue.unsafe_plain_text("{}"),
         )
-        llm.grant_read(tarea)
-        clave_senuelo.grant_read(tarea)
-        self._permisos_tarea(tarea, datos, rastro)
+        llm.grant_read(task_fn)
+        decoy_key.grant_read(task_fn)
+        self._task_permissions(task_fn, data, trail_logs)
 
         http = apigw.HttpApi(
             self, "Http",
@@ -141,8 +141,8 @@ class KintsugiStack(Stack):
                 allow_headers=["content-type", "authorization"],
             ),
         )
-        integracion = integrations.HttpLambdaIntegration("ApiFn", api_fn)
-        rutas = {
+        integration = integrations.HttpLambdaIntegration("ApiFn", api_fn)
+        routes = {
             apigw.HttpMethod.GET: [
                 "/runs/{runId}/status", "/runs/{runId}/timeline",
                 "/runs/{runId}/recommendations", "/runs/{runId}/score",
@@ -153,162 +153,162 @@ class KintsugiStack(Stack):
                 "/runs/{runId}/recommendations/{recId}/reject",
             ],
         }
-        for metodo, caminos in rutas.items():
-            for camino in caminos:
-                http.add_routes(path=camino, methods=[metodo], integration=integracion)
+        for method, paths in routes.items():
+            for path in paths:
+                http.add_routes(path=path, methods=[method], integration=integration)
 
-        # BUDGET_ALERT_THRESHOLD_USD (R12.3); el aviso por correo, con -c budget_email=...
-        correo = self.node.try_get_context("budget_email")
-        aviso = budgets.CfnBudget.NotificationWithSubscribersProperty(
+        # BUDGET_ALERT_THRESHOLD_USD (R12.3); the email alert comes from -c budget_email=...
+        email = self.node.try_get_context("budget_email")
+        notification = budgets.CfnBudget.NotificationWithSubscribersProperty(
             notification=budgets.CfnBudget.NotificationProperty(
                 notification_type="ACTUAL", comparison_operator="GREATER_THAN", threshold=80
             ),
-            subscribers=[budgets.CfnBudget.SubscriberProperty(subscription_type="EMAIL", address=correo or "")],
+            subscribers=[budgets.CfnBudget.SubscriberProperty(subscription_type="EMAIL", address=email or "")],
         )
         budgets.CfnBudget(
-            self, "Presupuesto",
+            self, "Budget",
             budget=budgets.CfnBudget.BudgetDataProperty(
                 budget_name="kintsugi", budget_type="COST", time_unit="MONTHLY",
                 budget_limit=budgets.CfnBudget.SpendProperty(amount=10, unit="USD"),
             ),
-            notifications_with_subscribers=[aviso] if correo else None,
+            notifications_with_subscribers=[notification] if email else None,
         )
 
         CfnOutput(self, "ApiUrl", value=http.api_endpoint)
-        CfnOutput(self, "TokenOperadorSecreto", value=token.secret_name)
-        CfnOutput(self, "BucketEvidencia", value=evidencia.bucket_name)
-        CfnOutput(self, "BucketSenuelo", value=senuelo.bucket_name)
+        CfnOutput(self, "OperatorTokenSecret", value=token.secret_name)
+        CfnOutput(self, "EvidenceBucket", value=evidence.bucket_name)
+        CfnOutput(self, "DecoyBucket", value=decoy.bucket_name)
         if web_dist:
-            self._sitio(Path(web_dist))
+            self._site(Path(web_dist))
 
-    # --- Piezas ----------------------------------------------------------
+    # --- Pieces -------------------------------------------------------------
 
-    def _bucket(self, nombre: str) -> s3.Bucket:
+    def _bucket(self, name: str) -> s3.Bucket:
         return s3.Bucket(
-            self, nombre, enforce_ssl=True, block_public_access=s3.BlockPublicAccess.BLOCK_ALL,
+            self, name, enforce_ssl=True, block_public_access=s3.BlockPublicAccess.BLOCK_ALL,
             removal_policy=RemovalPolicy.DESTROY, auto_delete_objects=True,
         )
 
-    def _usuario_senuelo(self, senuelo: s3.Bucket) -> secretsmanager.Secret:
-        """El señuelo solo puede lo que las técnicas intentan; el boundary impide escalar."""
-        permitido = [
+    def _decoy_user(self, decoy: s3.Bucket) -> secretsmanager.Secret:
+        """The decoy can do only what the techniques attempt; the boundary blocks escalation."""
+        allowed = [
             iam.PolicyStatement(actions=["iam:ListUsers", "s3:ListAllMyBuckets"], resources=["*"]),
-            iam.PolicyStatement(actions=["s3:GetObject"], resources=[senuelo.arn_for_objects("*")]),
+            iam.PolicyStatement(actions=["s3:GetObject"], resources=[decoy.arn_for_objects("*")]),
         ]
-        boundary = iam.ManagedPolicy(self, "Boundary", statements=permitido)
-        usuario = iam.User(self, "Senuelo_", user_name=USUARIO_SENUELO, permissions_boundary=boundary)
-        iam.Policy(self, "BaseSenuelo", policy_name="KintsugiDecoyBase", statements=permitido, users=[usuario])
-        clave = iam.AccessKey(self, "ClaveFiltrada", user=usuario)
+        boundary = iam.ManagedPolicy(self, "Boundary", statements=allowed)
+        user = iam.User(self, "DecoyUser", user_name=DECOY_USER_NAME, permissions_boundary=boundary)
+        iam.Policy(self, "DecoyBase", policy_name="KintsugiDecoyBase", statements=allowed, users=[user])
+        key = iam.AccessKey(self, "LeakedKey", user=user)
         return secretsmanager.Secret(
-            self, "ClaveSecreto", secret_name="kintsugi/decoy-key",
+            self, "KeySecret", secret_name="kintsugi/decoy-key",
             secret_object_value={
-                "access_key_id": SecretValue.unsafe_plain_text(clave.access_key_id),
-                "secret_access_key": clave.secret_access_key,
+                "access_key_id": SecretValue.unsafe_plain_text(key.access_key_id),
+                "secret_access_key": key.secret_access_key,
             },
         )
 
-    def _athena(self, datos: s3.Bucket, rastro: s3.Bucket) -> None:
+    def _athena(self, data: s3.Bucket, trail_logs: s3.Bucket) -> None:
         athena.CfnWorkGroup(
             self, "Workgroup", name="kintsugi", recursive_delete_option=True,
             work_group_configuration=athena.CfnWorkGroup.WorkGroupConfigurationProperty(
                 result_configuration=athena.CfnWorkGroup.ResultConfigurationProperty(
-                    output_location=f"s3://{datos.bucket_name}/athena/"
+                    output_location=f"s3://{data.bucket_name}/athena/"
                 )
             ),
         )
-        base = glue.CfnDatabase(
-            self, "Base", catalog_id=self.account,
+        database = glue.CfnDatabase(
+            self, "Database", catalog_id=self.account,
             database_input=glue.CfnDatabase.DatabaseInputProperty(name="kintsugi"),
         )
         json_serde = "org.openx.data.jsonserde.JsonSerDe"
-        texto = "org.apache.hadoop.mapred.TextInputFormat"
-        tablas = {
-            "cloudtrail_replay": (f"s3://{datos.bucket_name}/replay/", json_serde, texto),
+        text_input_format = "org.apache.hadoop.mapred.TextInputFormat"
+        tables = {
+            "cloudtrail_replay": (f"s3://{data.bucket_name}/replay/", json_serde, text_input_format),
             "cloudtrail_logs": (
-                f"s3://{rastro.bucket_name}/AWSLogs/{self.account}/CloudTrail/",
+                f"s3://{trail_logs.bucket_name}/AWSLogs/{self.account}/CloudTrail/",
                 "org.openx.data.jsonserde.JsonSerDe",
                 "com.amazon.emr.cloudtrail.CloudTrailInputFormat",
             ),
         }
-        for nombre, (ubicacion, serde, entrada) in tablas.items():
-            tabla = glue.CfnTable(
-                self, nombre, catalog_id=self.account, database_name="kintsugi",
+        for name, (location, serde, input_format) in tables.items():
+            table = glue.CfnTable(
+                self, name, catalog_id=self.account, database_name="kintsugi",
                 table_input=glue.CfnTable.TableInputProperty(
-                    name=nombre, table_type="EXTERNAL_TABLE",
+                    name=name, table_type="EXTERNAL_TABLE",
                     storage_descriptor=glue.CfnTable.StorageDescriptorProperty(
-                        location=ubicacion, input_format=entrada,
+                        location=location, input_format=input_format,
                         output_format="org.apache.hadoop.hive.ql.io.HiveIgnoreKeyTextOutputFormat",
                         serde_info=glue.CfnTable.SerdeInfoProperty(serialization_library=serde),
-                        columns=[glue.CfnTable.ColumnProperty(name=c, type="string") for c in COLUMNAS_EVENTO],
+                        columns=[glue.CfnTable.ColumnProperty(name=c, type="string") for c in EVENT_COLUMNS],
                     ),
                 ),
             )
-            tabla.add_dependency(base)
+            table.add_dependency(database)
 
-    def _funcion(self, nombre, handler, codigo, entorno, timeout) -> lambda_.Function:
+    def _function(self, name, handler, code, env, timeout) -> lambda_.Function:
         return lambda_.Function(
-            self, nombre, runtime=lambda_.Runtime.PYTHON_3_12, handler=handler, code=codigo,
-            environment=entorno, timeout=timeout, memory_size=512,
+            self, name, runtime=lambda_.Runtime.PYTHON_3_12, handler=handler, code=code,
+            environment=env, timeout=timeout, memory_size=512,
             log_group=logs.LogGroup(
-                self, f"{nombre}Logs", retention=logs.RetentionDays.ONE_WEEK,
+                self, f"{name}Logs", retention=logs.RetentionDays.ONE_WEEK,
                 removal_policy=RemovalPolicy.DESTROY,
             ),
         )
 
-    def _permisos_tarea(self, tarea: lambda_.Function, datos: s3.Bucket, rastro: s3.Bucket) -> None:
-        datos.grant_read_write(tarea)
-        rastro.grant_read(tarea)
+    def _task_permissions(self, task_fn: lambda_.Function, data: s3.Bucket, trail_logs: s3.Bucket) -> None:
+        data.grant_read_write(task_fn)
+        trail_logs.grant_read(task_fn)
 
-        def permitir(acciones: list[str], recursos: list[str]) -> None:
-            tarea.add_to_role_policy(iam.PolicyStatement(actions=acciones, resources=recursos))
+        def allow(actions: list[str], resources: list[str]) -> None:
+            task_fn.add_to_role_policy(iam.PolicyStatement(actions=actions, resources=resources))
 
         arn = f"arn:aws:%s:{self.region}:{self.account}:%s"
-        # El inference profile us.* enruta a varias regiones (D17).
-        permitir(["bedrock:InvokeModel"], [
-            f"arn:aws:bedrock:{REGION_MODELO}:{self.account}:inference-profile/{MODELO}",
-            f"arn:aws:bedrock:us-*::foundation-model/{MODELO.removeprefix('us.')}",
+        # The us.* inference profile routes across several regions (D17).
+        allow(["bedrock:InvokeModel"], [
+            f"arn:aws:bedrock:{MODEL_REGION}:{self.account}:inference-profile/{MODEL}",
+            f"arn:aws:bedrock:us-*::foundation-model/{MODEL.removeprefix('us.')}",
         ])
-        permitir(
+        allow(
             ["athena:StartQueryExecution", "athena:GetQueryExecution", "athena:GetQueryResults"],
             [arn % ("athena", "workgroup/kintsugi")],
         )
-        permitir(["glue:GetDatabase", "glue:GetTable", "glue:GetPartitions"], [
+        allow(["glue:GetDatabase", "glue:GetTable", "glue:GetPartitions"], [
             arn % ("glue", "catalog"), arn % ("glue", "database/kintsugi"), arn % ("glue", "table/kintsugi/*"),
         ])
-        permitir(
+        allow(
             ["iam:ListAccessKeys", "iam:UpdateAccessKey", "iam:PutUserPolicy",
              "iam:DeleteUserPolicy", "iam:ListUserPolicies"],
-            [f"arn:aws:iam::{self.account}:user/{USUARIO_SENUELO}"],
+            [f"arn:aws:iam::{self.account}:user/{DECOY_USER_NAME}"],
         )
-        permitir(["events:PutRule", "events:DeleteRule"], [arn % ("events", "rule/Kintsugi*")])
-        permitir(["cloudwatch:PutMetricAlarm", "cloudwatch:DeleteAlarms"], [arn % ("cloudwatch", "alarm:Kintsugi*")])
+        allow(["events:PutRule", "events:DeleteRule"], [arn % ("events", "rule/Kintsugi*")])
+        allow(["cloudwatch:PutMetricAlarm", "cloudwatch:DeleteAlarms"], [arn % ("cloudwatch", "alarm:Kintsugi*")])
 
-    def _flujo(self, tarea: lambda_.Function) -> sfn.StateMachine:
+    def _workflow(self, task_fn: lambda_.Function) -> sfn.StateMachine:
         """InitRun → Attack → Investigate → Recommend → WaitApproval → Apply → Reattack → Score → Seal."""
 
-        def paso(nombre: str, accion: str, **extra) -> tasks.LambdaInvoke:
+        def step(name: str, action: str, **extra) -> tasks.LambdaInvoke:
             return tasks.LambdaInvoke(
-                self, nombre, lambda_function=tarea, result_path=sfn.JsonPath.DISCARD,
+                self, name, lambda_function=task_fn, result_path=sfn.JsonPath.DISCARD,
                 payload=sfn.TaskInput.from_object(
-                    {"action": accion, "run_id": sfn.JsonPath.string_at("$.run_id"), **extra}
+                    {"action": action, "run_id": sfn.JsonPath.string_at("$.run_id"), **extra}
                 ),
             )
 
-        def fallo(nombre: str, estado: str, motivo: str) -> sfn.IChainable:
-            return paso(nombre, "mark_interrupted", status=estado, reason=motivo).next(
-                sfn.Fail(self, f"{nombre}Fin")
+        def failure(name: str, state: str, reason: str) -> sfn.IChainable:
+            return step(name, "mark_interrupted", status=state, reason=reason).next(
+                sfn.Fail(self, f"{name}End")
             )
 
-        def espera(nombre: str) -> sfn.Wait:
-            # IAM tarda en propagar los cambios (D19).
-            return sfn.Wait(self, nombre, time=sfn.WaitTime.duration(Duration.seconds(30)))
+        def wait(name: str) -> sfn.Wait:
+            # IAM takes a while to propagate the changes (D19).
+            return sfn.Wait(self, name, time=sfn.WaitTime.duration(Duration.seconds(30)))
 
-        inicio = paso("InitRun", "init_run", mode=sfn.JsonPath.string_at("$.mode"))
-        ataque = paso("Attack", "execute_attack")
-        investigar = paso("Investigate", "investigate")
-        recomendar = paso("Recommend", "recommend")
-        aprobar = tasks.LambdaInvoke(
-            self, "WaitApproval", lambda_function=tarea, result_path=sfn.JsonPath.DISCARD,
+        init_step = step("InitRun", "init_run", mode=sfn.JsonPath.string_at("$.mode"))
+        attack = step("Attack", "execute_attack")
+        investigate = step("Investigate", "investigate")
+        recommend = step("Recommend", "recommend")
+        approve = tasks.LambdaInvoke(
+            self, "WaitApproval", lambda_function=task_fn, result_path=sfn.JsonPath.DISCARD,
             integration_pattern=sfn.IntegrationPattern.WAIT_FOR_TASK_TOKEN,
             task_timeout=sfn.Timeout.duration(Duration.days(1)),
             payload=sfn.TaskInput.from_object({
@@ -317,26 +317,26 @@ class KintsugiStack(Stack):
                 "task_token": sfn.JsonPath.task_token,
             }),
         )
-        aplicar = paso("Apply", "apply")
-        reataque = paso("Reattack", "reattack")
-        puntuar = paso("Score", "score")
-        sellar = paso("Seal", "seal")
+        apply = step("Apply", "apply")
+        reattack = step("Reattack", "reattack")
+        score_step = step("Score", "score")
+        seal = step("Seal", "seal")
 
-        detenido = fallo("Interrumpido", "interrupted", "Kill switch activado")
-        roto = fallo("Fallido", "failed", "Error durante el run")
-        for estado in (inicio, ataque, investigar, recomendar, aprobar, aplicar, reataque, puntuar, sellar):
-            estado.add_catch(detenido, errors=["KillSwitchActiveError"], result_path=sfn.JsonPath.DISCARD)
-            estado.add_catch(roto, errors=["States.ALL"], result_path=sfn.JsonPath.DISCARD)
+        stopped = failure("Interrupted", "interrupted", "Kill switch engaged")
+        broken = failure("Failed", "failed", "Error during the run")
+        for state in (init_step, attack, investigate, recommend, approve, apply, reattack, score_step, seal):
+            state.add_catch(stopped, errors=["KillSwitchActiveError"], result_path=sfn.JsonPath.DISCARD)
+            state.add_catch(broken, errors=["States.ALL"], result_path=sfn.JsonPath.DISCARD)
 
-        cadena = (
-            inicio.next(espera("EsperaReset")).next(ataque).next(investigar).next(recomendar)
-            .next(aprobar).next(aplicar).next(espera("EsperaIam")).next(reataque).next(puntuar).next(sellar)
+        chain = (
+            init_step.next(wait("WaitReset")).next(attack).next(investigate).next(recommend)
+            .next(approve).next(apply).next(wait("WaitIam")).next(reattack).next(score_step).next(seal)
         )
-        return sfn.StateMachine(self, "Flujo", definition_body=sfn.DefinitionBody.from_chainable(cadena))
+        return sfn.StateMachine(self, "Workflow", definition_body=sfn.DefinitionBody.from_chainable(chain))
 
-    def _sitio(self, dist: Path) -> None:
-        """Dashboard en S3 privado + CloudFront con OAC (frontend F5)."""
-        bucket = self._bucket("Sitio")
+    def _site(self, dist: Path) -> None:
+        """Dashboard on a private S3 bucket + CloudFront with OAC (frontend F5)."""
+        bucket = self._bucket("Site")
         cdn = cloudfront.Distribution(
             self, "Cdn", default_root_object="index.html",
             default_behavior=cloudfront.BehaviorOptions(
@@ -349,7 +349,7 @@ class KintsugiStack(Stack):
             ],
         )
         s3deploy.BucketDeployment(
-            self, "SitioArchivos", destination_bucket=bucket, distribution=cdn,
+            self, "SiteFiles", destination_bucket=bucket, distribution=cdn,
             sources=[s3deploy.Source.asset(str(dist))],
         )
-        CfnOutput(self, "SitioUrl", value=f"https://{cdn.distribution_domain_name}")
+        CfnOutput(self, "SiteUrl", value=f"https://{cdn.distribution_domain_name}")

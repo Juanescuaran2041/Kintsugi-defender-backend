@@ -1,6 +1,6 @@
-"""Puntos de entrada de AWS Lambda: construye los adaptadores reales y despacha.
+"""AWS Lambda entry points: build the real adapters and dispatch.
 
-``api``  atiende la HTTP API; ``task`` ejecuta los estados de Step Functions.
+``api`` serves the HTTP API; ``task`` runs the Step Functions states.
 """
 
 from __future__ import annotations
@@ -20,7 +20,7 @@ from src.adapters.inbound.api_handler import ApiHandler
 from src.adapters.inbound.task_handler import TaskHandler
 from src.adapters.outbound.athena_log_query import AthenaLogQuery
 from src.adapters.outbound.bedrock_reasoning import BedrockReasoning
-from src.adapters.outbound.external_llm import ConRespaldo
+from src.adapters.outbound.external_llm import WithFallback
 from src.adapters.outbound.boto3_attack_tools import Boto3AttackTools
 from src.adapters.outbound.dynamo_run_repository import DynamoRunRepository
 from src.adapters.outbound.s3_evidence_store import S3EvidenceStore
@@ -32,22 +32,22 @@ logging.getLogger().setLevel(logging.INFO)
 
 
 def _llm(config):
-    """Bedrock, con el proveedor externo de ``LLM_SECRET_ID`` como respaldo."""
-    cliente = boto3.client(
+    """Bedrock, with the external provider from ``LLM_SECRET_ID`` as fallback."""
+    client = boto3.client(
         "bedrock-runtime", region_name=config.bedrock_region,
         config=BotoConfig(retries={"max_attempts": 1}),
     )
-    secreto = os.environ.get("LLM_SECRET_ID")
-    if secreto:
-        cliente = ConRespaldo(cliente, boto3.client("secretsmanager"), secreto)
-    return BedrockReasoning(config, client=cliente)
+    secret = os.environ.get("LLM_SECRET_ID")
+    if secret:
+        client = WithFallback(client, boto3.client("secretsmanager"), secret)
+    return BedrockReasoning(config, client=client)
 
 
 @lru_cache(maxsize=None)
-def _adaptadores() -> dict[str, Any]:
+def _adapters() -> dict[str, Any]:
     config = Config.from_env()
     repo = DynamoRunRepository(config)
-    # El laboratorio (real o simulado) es a la vez atacante y remediador.
+    # The lab (real or simulated) is both the attacker and the remediator.
     lab = SimulatedLab(config, repo) if config.simulated_lab else Boto3AttackTools(config)
     return {
         "config": config,
@@ -56,49 +56,49 @@ def _adaptadores() -> dict[str, Any]:
         "kill_switch": SSMKillSwitch(config),
         "evidence": S3EvidenceStore(config),
         "llm": _llm(config),
-        "logs": AthenaLogQuery(config, eventos_esperados=5),  # catálogo: 5 técnicas
+        "logs": AthenaLogQuery(config, expected_events=5),  # catalog: 5 techniques
     }
 
 
 @lru_cache(maxsize=None)
-def _token_operador() -> str:
-    secretos = boto3.client("secretsmanager")
-    return secretos.get_secret_value(SecretId=_adaptadores()["config"].operator_token_secret)["SecretString"]
+def _operator_token() -> str:
+    secrets = boto3.client("secretsmanager")
+    return secrets.get_secret_value(SecretId=_adapters()["config"].operator_token_secret)["SecretString"]
 
 
-def _validar_token(token: str | None) -> bool:
-    return token is not None and hmac.compare_digest(token.encode(), _token_operador().encode())
+def _validate_token(token: str | None) -> bool:
+    return token is not None and hmac.compare_digest(token.encode(), _operator_token().encode())
 
 
-def _iniciar_ejecucion(entrada: dict) -> str:
+def _start_execution(payload: dict) -> str:
     return boto3.client("stepfunctions").start_execution(
-        stateMachineArn=_adaptadores()["config"].state_machine_arn,
-        name=entrada["run_id"],
-        input=json.dumps(entrada),
+        stateMachineArn=_adapters()["config"].state_machine_arn,
+        name=payload["run_id"],
+        input=json.dumps(payload),
     )["executionArn"]
 
 
-def _reanudar(task_token: str) -> None:
+def _resume(task_token: str) -> None:
     try:
         boto3.client("stepfunctions").send_task_success(taskToken=task_token, output="{}")
     except ClientError as exc:
-        # Dos decisiones simultáneas pueden reanudar a la vez: la segunda llega tarde.
+        # Two decisions can resume at once: the second one arrives too late.
         if exc.response["Error"]["Code"] not in ("TaskDoesNotExist", "TaskTimedOut", "InvalidToken"):
             raise
 
 
 @lru_cache(maxsize=None)
 def _api_handler() -> ApiHandler:
-    a = _adaptadores()
+    a = _adapters()
     return ApiHandler(
-        a["repo"], a["kill_switch"], a["evidence"], _iniciar_ejecucion, _validar_token,
-        a["llm"], a["logs"], a["lab"], resume_workflow=_reanudar,
+        a["repo"], a["kill_switch"], a["evidence"], _start_execution, _validate_token,
+        a["llm"], a["logs"], a["lab"], resume_workflow=_resume,
     )
 
 
 @lru_cache(maxsize=None)
 def _task_handler() -> TaskHandler:
-    a = _adaptadores()
+    a = _adapters()
     return TaskHandler(
         a["repo"], a["kill_switch"], a["config"], a["llm"], a["lab"], a["logs"], a["lab"], a["evidence"],
     )
@@ -109,13 +109,13 @@ def api(event: dict, context: Any) -> dict:
 
 
 def task(event: dict, context: Any) -> dict:
-    """Las excepciones salen tal cual para que Step Functions las reintente o capture."""
+    """Exceptions bubble up as-is so Step Functions can retry or catch them."""
     handler = _task_handler()
-    lab = _adaptadores()["lab"]
+    lab = _adapters()["lab"]
     if isinstance(lab, SimulatedLab):
         lab.set_run_id(event["run_id"])
-    respuesta = handler.dispatch(event["action"], event)
-    if respuesta["statusCode"] != 200:
-        raise RuntimeError(respuesta["body"])
+    response = handler.dispatch(event["action"], event)
+    if response["statusCode"] != 200:
+        raise RuntimeError(response["body"])
     return {"run_id": event["run_id"]}
 

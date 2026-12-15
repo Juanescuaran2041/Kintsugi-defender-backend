@@ -1,22 +1,22 @@
-"""Task handler para Step Functions (G4, tarea 4.2).
+"""Task handler for Step Functions (G4, task 4.2).
 
-Despacha por ``action`` el caso de uso correspondiente del workflow
-Purple Team (design.md):
+Dispatches on ``action`` to the matching use case of the Purple Team workflow
+(design.md):
 
-- ``init_run``      -> crea el Run, reinicia kill switch y laboratorio (D8, D10, D16)
-- ``check_killswitch`` -> consulta estado del kill switch
-- ``execute_attack``  -> ejecuta una fase de ataque (initial / reattack)
-- ``investigate``     -> investiga el incidente (CloudTrail, hallazgos, veredicto)
-- ``recommend``       -> genera recomendaciones de remediacion
-- ``wait_approval``   -> guarda task_token y deja el run esperando aprobacion (D8)
-- ``apply``           -> aplica las recomendaciones aprobadas
-- ``reattack``        -> ejecuta la fase de reataque
-- ``score``           -> calcula puntaje antes/despues
-- ``seal``            -> sella y verifica la evidencia
-- ``mark_interrupted`` -> marca el run como interrumpido
+- ``init_run``         -> creates the Run, resets the kill switch and the lab (D8, D10, D16)
+- ``check_killswitch`` -> reads the kill switch state
+- ``execute_attack``   -> runs one attack phase (initial / reattack)
+- ``investigate``      -> investigates the incident (CloudTrail, findings, verdict)
+- ``recommend``        -> generates remediation recommendations
+- ``wait_approval``    -> stores task_token and leaves the run awaiting approval (D8)
+- ``apply``            -> applies the approved recommendations
+- ``reattack``         -> runs the reattack phase
+- ``score``            -> computes the score before/after
+- ``seal``             -> seals and verifies the evidence
+- ``mark_interrupted`` -> marks the run as interrupted
 
-Todas las dependencias (puertos y casos de uso) se inyectan para testing.
-Nunca expone stack traces al cliente.
+Every dependency (ports and use cases) is injected for testing.
+It never exposes a stack trace to the client.
 """
 
 from __future__ import annotations
@@ -27,18 +27,18 @@ from dataclasses import asdict, is_dataclass
 from datetime import datetime, timezone
 from typing import Any
 
-from src.application.aplicar_recomendaciones import (
-    AplicarRecomendaciones,
+from src.application.apply_recommendations import (
+    ApplyRecommendations,
     UnapprovedRecommendationError,
 )
-from src.application.aprobar_recomendacion import AprobarRecomendacion
-from src.application.calcular_puntaje import CalcularPuntaje
-from src.application.ejecutar_ataque import EjecutarAtaque
-from src.application.generar_recomendacion import GenerarRecomendacion
-from src.application.investigar_incidente import InvestigarIncidente
-from src.application.verificar_evidencia import VerificarEvidencia
+from src.application.approve_recommendation import ApproveRecommendation
+from src.application.calculate_score import CalculateScore
+from src.application.execute_attack import ExecuteAttack
+from src.application.generate_recommendation import GenerateRecommendation
+from src.application.investigate_incident import InvestigateIncident
+from src.application.verify_evidence import VerifyEvidence
 from src.domain.entities.run import Run, RunMode, RunStatus
-from src.domain.entities.tecnica_ataque import Fase
+from src.domain.entities.attack_technique import Phase
 from src.domain.ports.kill_switch_port import KillSwitchPort
 from src.domain.ports.log_query_port import LogQueryPort
 from src.domain.ports.reasoning_engine import ReasoningEngine
@@ -54,23 +54,23 @@ from src.shared.exceptions import (
 logger = logging.getLogger(__name__)
 
 
-def _serializar(obj: Any) -> Any:
-    """Convierte dataclasses, enums y datetime a estructuras JSON-serializables."""
+def _serialize(obj: Any) -> Any:
+    """Turns dataclasses, enums and datetimes into JSON-serializable structures."""
     if isinstance(obj, datetime):
         return obj.isoformat()
     if hasattr(obj, "value") and isinstance(obj.value, (str, int, float, bool)):
         return obj.value
     if is_dataclass(obj):
-        return {k: _serializar(v) for k, v in asdict(obj).items()}
+        return {k: _serialize(v) for k, v in asdict(obj).items()}
     if isinstance(obj, dict):
-        return {k: _serializar(v) for k, v in obj.items()}
+        return {k: _serialize(v) for k, v in obj.items()}
     if isinstance(obj, (list, tuple, set)):
-        return [_serializar(v) for v in obj]
+        return [_serialize(v) for v in obj]
     return obj
 
 
 class TaskHandler:
-    """Handler de tareas de Step Functions. Inyecta todos los puertos."""
+    """Step Functions task handler. Every port is injected."""
 
     def __init__(
         self,
@@ -87,44 +87,44 @@ class TaskHandler:
         self._kill_switch = kill_switch
         self._config = config
 
-        # Casos de uso (inyección de puertos).
-        self._ejecutar_ataque = EjecutarAtaque(
+        # Use cases (ports injected).
+        self._execute_attack = ExecuteAttack(
             run_repository, reasoning_engine, attack_tools, kill_switch, config
         )
-        self._investigar_incidente = InvestigarIncidente(
+        self._investigate_incident = InvestigateIncident(
             run_repository, log_query, reasoning_engine, config.replay_dataset_s3_path
         )
         self._remediation = remediation_port
-        self._generar_recomendacion = GenerarRecomendacion(
+        self._generate_recommendation = GenerateRecommendation(
             run_repository, reasoning_engine
         )
-        self._aprobar_recomendacion = AprobarRecomendacion(run_repository)
-        self._aplicar_recomendaciones = AplicarRecomendaciones(
+        self._approve_recommendation = ApproveRecommendation(run_repository)
+        self._apply_recommendations = ApplyRecommendations(
             run_repository, remediation_port
         )
-        self._calcular_puntaje = CalcularPuntaje(run_repository)
-        self._verificar_evidencia = VerificarEvidencia(
+        self._calculate_score = CalculateScore(run_repository)
+        self._verify_evidence = VerifyEvidence(
             run_repository, evidence_store
         )
 
-    # --- Punto de entrada Lambda ------------------------------------------
+    # --- Lambda entry point ------------------------------------------------
 
     def lambda_handler(self, event: dict[str, Any], context: Any) -> dict[str, Any]:
-        """Entry point de AWS Lambda (Step Functions). Despacha por ``action``."""
+        """AWS Lambda entry point (Step Functions). Dispatches on ``action``."""
         try:
             action = event.get("action")
             if not action:
-                return self._error(400, "VALIDATION_ERROR", "Falta el campo 'action'.")
+                return self._error(400, "VALIDATION_ERROR", "The 'action' field is missing.")
             return self.dispatch(action, event)
         except RunNotFoundError as exc:
-            return self._error(404, "NOT_FOUND", f"Run '{exc.args[0] if exc.args else exc}' no encontrado.")
+            return self._error(404, "NOT_FOUND", f"Run '{exc.args[0] if exc.args else exc}' not found.")
         except UnapprovedRecommendationError:
-            return self._error(400, "VALIDATION_ERROR", "No hay recomendaciones aprobadas para aplicar en este run.")
+            return self._error(400, "VALIDATION_ERROR", "There are no approved recommendations to apply on this run.")
         except TokenLimitExceededError as exc:
             return self._error(400, "VALIDATION_ERROR", str(exc))
-        except Exception as exc:  # noqa: BLE001 - nunca filtrar stack trace
-            logger.exception("Error no controlado en task handler (action=%s)", action)
-            return self._error(500, "INTERNAL_ERROR", "Error interno del servidor.")
+        except Exception as exc:  # noqa: BLE001 - never leak a stack trace
+            logger.exception("Unhandled error in the task handler (action=%s)", action)
+            return self._error(500, "INTERNAL_ERROR", "Internal server error.")
 
     def _error(self, status_code: int, error: str, message: str) -> dict[str, Any]:
         return {
@@ -163,15 +163,15 @@ class TaskHandler:
             return self._handle_seal(event)
         if action == "mark_interrupted":
             return self._handle_mark_interrupted(event)
-        return self._error(400, "VALIDATION_ERROR", f"Accion desconocida: {action}")
+        return self._error(400, "VALIDATION_ERROR", f"Unknown action: {action}")
 
-    # --- Acciones ----------------------------------------------------------
+    # --- Actions ------------------------------------------------------------
 
     def _handle_init_run(self, event: dict[str, Any]) -> dict[str, Any]:
-        """Reinicia kill switch y laboratorio; crea el Run si no lo creó la API (D10, D16)."""
+        """Resets the kill switch and the lab; creates the Run if the API did not (D10, D16)."""
         run_id = event["run_id"]
         mode_str = event.get("mode", "live")
-        ahora = datetime.now(timezone.utc)
+        now = datetime.now(timezone.utc)
 
         mode = RunMode.LIVE if mode_str == "live" else RunMode.REPLAY
 
@@ -181,8 +181,8 @@ class TaskHandler:
                     run_id=run_id,
                     mode=mode,
                     status=RunStatus.PENDING,
-                    created_at=ahora,
-                    updated_at=ahora,
+                    created_at=now,
+                    updated_at=now,
                 )
             )
 
@@ -194,7 +194,7 @@ class TaskHandler:
                 "run_id": run_id,
                 "status": "pending",
                 "mode": mode_str,
-                "created_at": ahora.isoformat(),
+                "created_at": now.isoformat(),
             }
         )
 
@@ -207,11 +207,11 @@ class TaskHandler:
 
     def _handle_execute_attack(self, event: dict[str, Any]) -> dict[str, Any]:
         run_id = event["run_id"]
-        fase_str = event.get("fase", "initial")
-        fase = Fase.INITIAL if fase_str == "initial" else Fase.REATTACK
+        phase_str = event.get("phase", "initial")
+        phase = Phase.INITIAL if phase_str == "initial" else Phase.REATTACK
 
-        resultado = self._ejecutar_ataque.ejecutar(run_id, fase)
-        return self._ok(_serializar(resultado))
+        result = self._execute_attack.execute(run_id, phase)
+        return self._ok(_serialize(result))
 
     def _handle_investigate(self, event: dict[str, Any]) -> dict[str, Any]:
         run_id = event["run_id"]
@@ -219,21 +219,21 @@ class TaskHandler:
         end_time = event.get("end_time", "")
         timeout_seconds = int(event.get("timeout_seconds", 780))
 
-        resultado = self._investigar_incidente.ejecutar(
+        result = self._investigate_incident.execute(
             run_id, start_time, end_time, timeout_seconds
         )
-        return self._ok(_serializar(resultado))
+        return self._ok(_serialize(result))
 
     def _handle_recommend(self, event: dict[str, Any]) -> dict[str, Any]:
         run_id = event["run_id"]
-        resultado = self._generar_recomendacion.ejecutar(run_id)
-        return self._ok(_serializar(resultado))
+        result = self._generate_recommendation.execute(run_id)
+        return self._ok(_serialize(result))
 
     def _handle_wait_approval(self, event: dict[str, Any]) -> dict[str, Any]:
-        """Guarda el task_token y deja al run esperando aprobacion (D8)."""
+        """Stores the task_token and leaves the run awaiting approval (D8)."""
         run_id = event["run_id"]
         task_token = event["task_token"]
-        ahora = datetime.now(timezone.utc)
+        now = datetime.now(timezone.utc)
 
         run = self._repo.get_run(run_id)
         if run is None:
@@ -241,7 +241,7 @@ class TaskHandler:
 
         run.task_token = task_token
         run.status = RunStatus.AWAITING_APPROVAL
-        run.updated_at = ahora
+        run.updated_at = now
         self._repo.save_run(run)
 
         return self._ok(
@@ -249,40 +249,40 @@ class TaskHandler:
                 "run_id": run_id,
                 "task_token": task_token,
                 "status": "awaiting_approval",
-                "updated_at": ahora.isoformat(),
+                "updated_at": now.isoformat(),
             }
         )
 
     def _handle_apply(self, event: dict[str, Any]) -> dict[str, Any]:
         run_id = event["run_id"]
         try:
-            resultado = self._aplicar_recomendaciones.ejecutar(run_id)
+            result = self._apply_recommendations.execute(run_id)
         except UnapprovedRecommendationError:
-            # Rechazarlo todo es una decisión válida: se reataca sin cambios (R7.4).
-            return self._ok({"run_id": run_id, "aplicadas": []})
-        return self._ok(_serializar(resultado))
+            # Rejecting everything is a valid decision: the reattack runs unchanged (R7.4).
+            return self._ok({"run_id": run_id, "applied": []})
+        return self._ok(_serialize(result))
 
     def _handle_reattack(self, event: dict[str, Any]) -> dict[str, Any]:
         run_id = event["run_id"]
-        resultado = self._ejecutar_ataque.ejecutar(run_id, Fase.REATTACK)
-        return self._ok(_serializar(resultado))
+        result = self._execute_attack.execute(run_id, Phase.REATTACK)
+        return self._ok(_serialize(result))
 
     def _handle_score(self, event: dict[str, Any]) -> dict[str, Any]:
         run_id = event["run_id"]
-        resultado = self._calcular_puntaje.ejecutar(run_id)
-        return self._ok(_serializar(resultado))
+        result = self._calculate_score.execute(run_id)
+        return self._ok(_serialize(result))
 
     def _handle_seal(self, event: dict[str, Any]) -> dict[str, Any]:
         run_id = event["run_id"]
-        resultado = self._verificar_evidencia.ejecutar(run_id, sellar=True)
-        resultado.run.status = RunStatus.COMPLETED
-        self._repo.save_run(resultado.run)
-        return self._ok(_serializar(resultado))
+        result = self._verify_evidence.execute(run_id, seal=True)
+        result.run.status = RunStatus.COMPLETED
+        self._repo.save_run(result.run)
+        return self._ok(_serialize(result))
 
     def _handle_mark_interrupted(self, event: dict[str, Any]) -> dict[str, Any]:
         run_id = event["run_id"]
-        reason = event.get("reason", "Kill switch activado")
-        ahora = datetime.now(timezone.utc)
+        reason = event.get("reason", "Kill switch engaged")
+        now = datetime.now(timezone.utc)
 
         run = self._repo.get_run(run_id)
         if run is None:
@@ -291,7 +291,7 @@ class TaskHandler:
         status = RunStatus(event.get("status", "interrupted"))
         run.status = status
         run.interrupted_reason = reason
-        run.updated_at = ahora
+        run.updated_at = now
         self._repo.save_run(run)
 
         return self._ok(
@@ -299,6 +299,6 @@ class TaskHandler:
                 "run_id": run_id,
                 "status": status.value,
                 "reason": reason,
-                "updated_at": ahora.isoformat(),
+                "updated_at": now.isoformat(),
             }
         )

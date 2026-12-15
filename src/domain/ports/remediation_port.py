@@ -1,10 +1,10 @@
 from typing import Protocol
 
-from ..entities.recomendacion import AccionRemediacion
+from ..entities.recommendation import RemediationAction
 
 
 class RemediationPort(Protocol):
-    def apply(self, accion: AccionRemediacion, run_id: str) -> None: ...
+    def apply(self, action: RemediationAction, run_id: str) -> None: ...
     def reset(self) -> None:
-        """Quita lo aplicado por runs anteriores (D16)."""
+        """Undoes whatever previous runs applied (D16)."""
         ...

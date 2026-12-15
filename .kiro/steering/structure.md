@@ -8,10 +8,10 @@ kintsugi-defender-backend/
 │   ├── domain/                        # Pure domain layer — no AWS, no boto3
 │   │   ├── entities/
 │   │   │   ├── run.py                 # Run entity
-│   │   │   ├── tecnica_ataque.py      # Attack technique entity
-│   │   │   ├── hallazgo.py            # Finding entity
-│   │   │   ├── recomendacion.py       # Recommendation entity
-│   │   │   └── evidencia.py           # Evidence entity
+│   │   │   ├── attack_technique.py   # Attack technique entity
+│   │   │   ├── finding.py             # Finding entity
+│   │   │   ├── recommendation.py      # Recommendation entity
+│   │   │   └── evidence.py            # Evidence entity
 │   │   └── ports/
 │   │       ├── run_repository.py      # RunRepository Protocol
 │   │       ├── reasoning_engine.py    # ReasoningEngine Protocol
@@ -20,12 +20,13 @@ kintsugi-defender-backend/
 │   │       ├── attack_tools_port.py   # AttackToolsPort Protocol
 │   │       └── kill_switch_port.py    # KillSwitchPort Protocol
 │   ├── application/                   # Use cases — no AWS, no boto3
-│   │   ├── ejecutar_ataque.py
-│   │   ├── investigar_incidente.py
-│   │   ├── generar_recomendacion.py
-│   │   ├── calcular_puntaje.py
-│   │   ├── verificar_evidencia.py
-│   │   └── aprobar_recomendacion.py
+│   │   ├── execute_attack.py
+│   │   ├── investigate_incident.py
+│   │   ├── generate_recommendation.py
+│   │   ├── calculate_score.py
+│   │   ├── verify_evidence.py
+│   │   ├── approve_recommendation.py
+│   │   └── apply_recommendations.py
 │   ├── adapters/
 │   │   ├── inbound/                   # Lambda handlers — translate AWS events to use case calls
 │   │   │   ├── api_handler.py         # API Gateway HTTP API handler
@@ -79,7 +80,10 @@ kintsugi-defender-backend/
 ## Naming Conventions
 
 - **Domain entities and ports**: named in Spanish using domain vocabulary (e.g., `RunInvestigacion`, not `Manager`, `Handler`, or `Service`).
-- **Use cases**: named as verbs in Spanish (e.g., `ejecutar_ataque`, `investigar_incidente`).
+- **Use cases**: named as verb phrases in English (e.g., `execute_attack`, `investigate_incident`).
+- **Language**: all backend code — identifiers, comments, docstrings and log messages — is English. The
+  only Spanish left is the wire contract the dashboard reads: HTTP response keys, enum `.value`
+  strings and the `score_breakdown` keys.
 - **Adapters and infrastructure**: named in English, descriptive of the AWS service they wrap.
 - **Test files**: prefixed with `test_`, named after the module they test.
 - **Fake implementations**: prefixed with `fake_`, mirror the port they implement.

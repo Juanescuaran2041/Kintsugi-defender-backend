@@ -1,4 +1,4 @@
-"""Tests para AthenaLogQuery (G2, tarea 2.5) con cliente Athena simulado."""
+"""Tests for AthenaLogQuery (G2, task 2.5) with a fake Athena client."""
 
 from unittest.mock import MagicMock
 
@@ -23,71 +23,71 @@ def _make_config(**overrides: str) -> Config:
     return Config.from_env(env)
 
 
-def _pagina(columnas: list[str], filas: list[list[str]], next_token: str | None = None):
-    """Construye una respuesta de get_query_results con cabecera + filas."""
+def _page(columns: list[str], rows: list[list[str]], next_token: str | None = None):
+    """Builds a get_query_results reply with a header row plus data rows."""
     rows = [
-        {"Data": [{"VarCharValue": col} for col in columnas]},
+        {"Data": [{"VarCharValue": col} for col in columns]},
         *[
-            {"Data": [{"VarCharValue": valor} for valor in fila]}
-            for fila in filas
+            {"Data": [{"VarCharValue": value} for value in row]}
+            for row in rows
         ],
     ]
-    pagina = {
+    page = {
         "ResultSet": {
-            "ResultSetMetadata": {"ColumnInfo": [{"Name": col} for col in columnas]},
+            "ResultSetMetadata": {"ColumnInfo": [{"Name": col} for col in columns]},
             "Rows": rows,
         }
     }
     if next_token:
-        pagina["NextToken"] = next_token
-    return pagina
+        page["NextToken"] = next_token
+    return page
 
 
-def _cliente(estados: list[str], resultados: list[dict]):
-    """Cliente Athena mock con secuencia de estados y páginas de resultados."""
-    cliente = MagicMock()
-    cliente.start_query_execution.return_value = {"QueryExecutionId": "q-1"}
+def _client(statuses: list[str], results: list[dict]):
+    """Mock Athena client with a sequence of states and result pages."""
+    client = MagicMock()
+    client.start_query_execution.return_value = {"QueryExecutionId": "q-1"}
 
     def get_query_execution(QueryExecutionId, **kwargs):
-        estado = estados.pop(0) if len(estados) > 1 else estados[0]
+        status = statuses.pop(0) if len(statuses) > 1 else statuses[0]
         return {
             "QueryExecution": {
                 "QueryExecutionId": QueryExecutionId,
-                "Status": {"State": estado, "StateChangeReason": "detalle de fallo"},
+                "Status": {"State": status, "StateChangeReason": "failure detail"},
             }
         }
 
-    cliente.get_query_execution.side_effect = get_query_execution
-    cliente.get_query_results.side_effect = resultados
-    return cliente
+    client.get_query_execution.side_effect = get_query_execution
+    client.get_query_results.side_effect = results
+    return client
 
 
-def _make(estados=None, resultados=None, clock=None, sleep=None, **env) -> AthenaLogQuery:
-    estados = estados or ["SUCCEEDED"]
-    resultados = resultados or [_pagina(["eventid"], [])]
+def _make(statuses=None, results=None, clock=None, sleep=None, **env) -> AthenaLogQuery:
+    statuses = statuses or ["SUCCEEDED"]
+    results = results or [_page(["eventid"], [])]
     return AthenaLogQuery(
         _make_config(**env),
-        client=_cliente(estados, resultados),
+        client=_client(statuses, results),
         poll_interval=1.0,
         clock=clock or (lambda: 0.0),
         sleep=sleep or (lambda _s: None),
     )
 
 
-def test_query_cloudtrail_mapea_columnas_y_filas():
-    """Traduce columnas de Athena a claves CloudTrail y salta la cabecera."""
-    resultados = [
-        _pagina(
+def test_query_cloudtrail_maps_columns_and_rows():
+    """Maps Athena columns to CloudTrail keys and skips the header."""
+    results = [
+        _page(
             ["eventid", "eventname", "sourceipaddress", "useragent"],
             [["e-1", "GetCallerIdentity", "1.2.3.4", "aws-cli/2"]],
         )
     ]
-    query = _make(estados=["RUNNING", "SUCCEEDED"], resultados=resultados)
+    query = _make(statuses=["RUNNING", "SUCCEEDED"], results=results)
 
-    resultado = query.query_cloudtrail("r1", "", "", timeout_seconds=10)
+    result = query.query_cloudtrail("r1", "", "", timeout_seconds=10)
 
-    assert resultado.timeout_expirado is False
-    assert resultado.eventos == [
+    assert result.timeout_expired is False
+    assert result.events == [
         {
             "eventID": "e-1",
             "eventName": "GetCallerIdentity",
@@ -97,8 +97,8 @@ def test_query_cloudtrail_mapea_columnas_y_filas():
     ]
 
 
-def test_query_cloudtrail_filtra_por_ventana_de_tiempo():
-    """start_time y end_time se traducen en condiciones sobre eventtime."""
+def test_query_cloudtrail_filters_by_time_window():
+    """start_time and end_time become conditions on eventtime."""
     query = _make()
     query.query_cloudtrail("r1", "2026-01-01T00:00:00Z", "2026-01-01T01:00:00Z", 10)
 
@@ -108,8 +108,8 @@ def test_query_cloudtrail_filtra_por_ventana_de_tiempo():
     assert "eventtime <= '2026-01-01T01:00:00Z'" in sql
 
 
-def test_query_cloudtrail_sin_ventana_filtra_solo_el_senuelo():
-    """Sin start_time/end_time solo se filtra por el usuario señuelo."""
+def test_query_cloudtrail_without_window_filters_only_the_decoy():
+    """Without start_time/end_time, only the decoy user is filtered on."""
     query = _make()
     query.query_cloudtrail("r1", "", "", 10)
 
@@ -118,8 +118,8 @@ def test_query_cloudtrail_sin_ventana_filtra_solo_el_senuelo():
     assert "useridentity LIKE '%" in sql
 
 
-def test_query_cloudtrail_usa_workgroup_y_database():
-    """La consulta se ejecuta en el workgroup y la base configurados."""
+def test_query_cloudtrail_uses_workgroup_and_database():
+    """The query runs in the configured workgroup and database."""
     query = _make()
     query.query_cloudtrail("r1", "", "", 10)
 
@@ -128,8 +128,8 @@ def test_query_cloudtrail_usa_workgroup_y_database():
     assert kwargs["QueryExecutionContext"] == {"Database": "kintsugi"}
 
 
-def test_query_cloudtrail_timeout_devuelve_vacio_sin_bloquear():
-    """Si el timeout expira, retorna vacío con timeout_expirado=True."""
+def test_query_cloudtrail_timeout_returns_empty_without_blocking():
+    """When the timeout expires it returns empty with timeout_expired=True."""
 
     class Reloj:
         def __init__(self) -> None:
@@ -143,29 +143,29 @@ def test_query_cloudtrail_timeout_devuelve_vacio_sin_bloquear():
 
     reloj = Reloj()
     query = _make(
-        estados=["RUNNING"],
+        statuses=["RUNNING"],
         clock=reloj,
         sleep=reloj.dormir,
         CLOUDTRAIL_POLL_TIMEOUT_SECONDS="3",
     )
 
-    resultado = query.query_cloudtrail("r1", "", "", timeout_seconds=3)
+    result = query.query_cloudtrail("r1", "", "", timeout_seconds=3)
 
-    assert resultado.eventos == []
-    assert resultado.timeout_expirado is True
+    assert result.events == []
+    assert result.timeout_expired is True
     assert query._client.get_query_execution.call_count == 4
 
 
-def test_query_cloudtrail_estado_fallido_lanza_infra_error():
-    """Un estado FAILED se traduce en InfrastructureError."""
-    query = _make(estados=["FAILED"])
+def test_query_cloudtrail_failed_state_raises_infra_error():
+    """A FAILED state becomes an InfrastructureError."""
+    query = _make(statuses=["FAILED"])
 
     with pytest.raises(InfrastructureError, match="FAILED"):
         query.query_cloudtrail("r1", "", "", 10)
 
 
-def test_query_replay_filtra_por_ruta_s3():
-    """El modo replay consulta la tabla de replay con filtro de partición."""
+def test_query_replay_filters_by_s3_path():
+    """Replay mode queries the replay table with a partition filter."""
     query = _make()
     query.query_replay_dataset("s3://bucket/dataset/")
 
@@ -175,8 +175,8 @@ def test_query_replay_filtra_por_ruta_s3():
     assert "s3://bucket/dataset/%" in sql
 
 
-def test_query_replay_sin_ruta_no_filtra():
-    """Sin ruta S3, el modo replay consulta toda la tabla."""
+def test_query_replay_without_path_does_not_filter():
+    """Without an S3 path, replay mode queries the whole table."""
     query = _make()
     query.query_replay_dataset("")
 
@@ -184,10 +184,10 @@ def test_query_replay_sin_ruta_no_filtra():
     assert "WHERE" not in sql
 
 
-def test_deserializa_structs_json():
-    """useridentity y resources se convierten de texto JSON a objetos."""
-    resultados = [
-        _pagina(
+def test_deserializes_json_structs():
+    """useridentity and resources go from JSON text to objects."""
+    results = [
+        _page(
             ["eventid", "useridentity", "resources"],
             [
                 [
@@ -198,31 +198,31 @@ def test_deserializa_structs_json():
             ],
         )
     ]
-    query = _make(resultados=resultados)
+    query = _make(results=results)
 
-    resultado = query.query_cloudtrail("r1", "", "", 10)
+    result = query.query_cloudtrail("r1", "", "", 10)
 
-    evento = resultado.eventos[0]
-    assert evento["userIdentity"] == {"accessKeyId": "AKIAEXAMPLE"}
-    assert evento["resources"] == [{"ARN": "arn:aws:iam::123:user/u1"}]
+    event = result.events[0]
+    assert event["userIdentity"] == {"accessKeyId": "AKIAEXAMPLE"}
+    assert event["resources"] == [{"ARN": "arn:aws:iam::123:user/u1"}]
 
 
-def test_paginacion_une_resultados():
-    """Con NextToken se leen todas las páginas y se saltan sus cabeceras."""
-    resultados = [
-        _pagina(["eventid"], [["e-1"]], next_token="t-1"),
-        _pagina(["eventid"], [["e-2"]]),
+def test_pagination_joins_results():
+    """With NextToken every page is read and each header is skipped."""
+    results = [
+        _page(["eventid"], [["e-1"]], next_token="t-1"),
+        _page(["eventid"], [["e-2"]]),
     ]
-    query = _make(resultados=resultados)
+    query = _make(results=results)
 
-    resultado = query.query_cloudtrail("r1", "", "", 10)
+    result = query.query_cloudtrail("r1", "", "", 10)
 
-    assert [e["eventID"] for e in resultado.eventos] == ["e-1", "e-2"]
+    assert [e["eventID"] for e in result.events] == ["e-1", "e-2"]
     assert query._client.get_query_results.call_count == 2
 
 
-def test_escapa_comillas_en_la_ventana():
-    """Las comillas simples del filtro se duplican para no romper el SQL."""
+def test_escapes_quotes_in_the_window():
+    """Single quotes in the filter are doubled so the SQL does not break."""
     query = _make()
     query.query_cloudtrail("r1", "2026-01-01'--", "", 10)
 
@@ -230,11 +230,11 @@ def test_escapa_comillas_en_la_ventana():
     assert "2026-01-01''--" in sql
 
 
-def test_error_al_iniciar_consulta_lanza_infra_error():
-    """Un ClientError al iniciar la consulta se traduce en InfrastructureError."""
+def test_error_starting_query_raises_infra_error():
+    """A ClientError while starting the query becomes an InfrastructureError."""
     query = _make()
     query._client.start_query_execution.side_effect = ClientError(
-        {"Error": {"Code": "AccessDenied", "Message": "no autorizado"}},
+        {"Error": {"Code": "AccessDenied", "Message": "not authorized"}},
         "StartQueryExecution",
     )
 
@@ -242,8 +242,8 @@ def test_error_al_iniciar_consulta_lanza_infra_error():
         query.query_cloudtrail("r1", "", "", 10)
 
 
-def test_error_al_leer_resultados_lanza_infra_error():
-    """Un ClientError al leer resultados se traduce en InfrastructureError."""
+def test_error_reading_results_raises_infra_error():
+    """A ClientError while reading results becomes an InfrastructureError."""
     query = _make()
     query._client.get_query_results.side_effect = ClientError(
         {"Error": {"Code": "InternalServerException", "Message": "boom"}},
@@ -260,16 +260,16 @@ if __name__ == "__main__":
     sys.exit(pytest.main([__file__, "-v"]))
 
 
-def test_query_cloudtrail_reintenta_hasta_que_lleguen_los_eventos():
-    """CloudTrail entrega tarde: se reconsulta hasta ver los eventos esperados."""
-    paginas = [_pagina(["eventname"], []), _pagina(["eventname"], [["ListUsers"], ["GetObject"]])]
+def test_query_cloudtrail_retries_until_the_events_arrive():
+    """CloudTrail delivers late: the query is retried until the expected events show up."""
+    pages = [_page(["eventname"], []), _page(["eventname"], [["ListUsers"], ["GetObject"]])]
     esperas: list[float] = []
     query = AthenaLogQuery(
-        _make_config(), client=_cliente(["SUCCEEDED"], paginas),
-        clock=lambda: 0.0, sleep=esperas.append, eventos_esperados=2,
+        _make_config(), client=_client(["SUCCEEDED"], pages),
+        clock=lambda: 0.0, sleep=esperas.append, expected_events=2,
     )
 
-    resultado = query.query_cloudtrail("r1", "", "", 60)
+    result = query.query_cloudtrail("r1", "", "", 60)
 
-    assert len(resultado.eventos) == 2
+    assert len(result.events) == 2
     assert esperas == [30]

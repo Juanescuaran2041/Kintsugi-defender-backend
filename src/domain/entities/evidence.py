@@ -4,17 +4,17 @@ from enum import Enum
 
 
 @dataclass
-class Evidencia:
-    evidencia_id: str
+class Evidence:
+    evidence_id: str
     run_id: str
     s3_key: str
     sha256: str
     sealed_at: datetime
-    archivos: list[str]
-    manifiesto_key: str
+    files: list[str]
+    manifest_key: str
 
 
-class AccionCustodia(str, Enum):
+class CustodyAction(str, Enum):
     SEALED = "SEALED"
     APPROVED = "APPROVED"
     REJECTED = "REJECTED"
@@ -23,9 +23,9 @@ class AccionCustodia(str, Enum):
 
 
 @dataclass(frozen=True)
-class EntradaCustodia:
+class CustodyEntry:
     run_id: str
     actor: str
-    action: AccionCustodia
+    action: CustodyAction
     timestamp: datetime
     detail: dict = field(default_factory=dict)

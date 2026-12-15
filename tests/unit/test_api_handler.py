@@ -1,13 +1,13 @@
-"""Tests para ApiHandler (G4, tarea 4.1) con fakes de puertos y casos de uso.
+"""Tests for ApiHandler (G4, task 4.1) with fake ports and use cases.
 
 Valida:
-- Token de operador requerido (D12): 401 si falta o es invalido.
-- Modo live/replay valido: 400 si invalido.
-- Run no encontrado: 404.
-- Recomendacion ya decidida: 409.
-- Score no listo: 422.
+- Operator token required (D12): 401 when it is missing or invalid.
+- Valid live/replay mode: 400 when invalid.
+- Run not found: 404.
+- Recommendation already decided: 409.
+- Score not ready: 422.
 - CORS headers presentes.
-- OPTIONS sin validar token.
+- OPTIONS skips token validation.
 """
 
 import json
@@ -16,23 +16,23 @@ from unittest.mock import MagicMock
 
 import pytest
 
-from src.application.calcular_puntaje import CalcularPuntaje
+from src.application.calculate_score import CalculateScore
 
 from src.adapters.inbound.api_handler import ApiHandler
-from src.application.aprobar_recomendacion import (
-    RecomendacionYaDecididaError,
-    RecomendacionNoEncontradaError,
+from src.application.approve_recommendation import (
+    RecommendationAlreadyDecidedError,
+    RecommendationNotFoundError,
 )
-from src.domain.entities.decision import DecisionAtacante, DecisionAtacanteOrigen, Veredicto, VeredictoResultado
-from src.domain.entities.recomendacion import (
-    AccionRemediacion,
-    EstadoRecomendacion,
-    NivelRiesgo,
-    Recomendacion,
-    TipoRecomendacion,
+from src.domain.entities.decision import AttackerDecision, AttackerDecisionSource, Verdict, VerdictResult
+from src.domain.entities.recommendation import (
+    RemediationAction,
+    RecommendationStatus,
+    RiskLevel,
+    Recommendation,
+    RecommendationType,
 )
 from src.domain.entities.run import Run, RunMode, RunStatus
-from src.domain.entities.tecnica_ataque import Fase, TecnicaAtaque, TecnicaID
+from src.domain.entities.attack_technique import Phase, AttackTechnique, TechniqueID
 from src.domain.ports.evidence_store import EvidenceStore
 from src.domain.ports.kill_switch_port import KillSwitchPort
 from src.domain.ports.log_query_port import LogQueryPort
@@ -45,16 +45,16 @@ from tests.unit.fakes.fake_run_repository import FakeRunRepository
 
 class _FakeKillSwitch(KillSwitchPort):
     def __init__(self) -> None:
-        self.activado = False
+        self.activated = False
 
     def is_active(self) -> bool:
-        return self.activado
+        return self.activated
 
     def activate(self) -> None:
-        self.activado = True
+        self.activated = True
 
     def deactivate(self) -> None:
-        self.activado = False
+        self.activated = False
 
 
 class _FakeEvidenceStore(EvidenceStore):
@@ -76,25 +76,25 @@ class _FakeEvidenceStore(EvidenceStore):
 
 class _FakeLogQuery(LogQueryPort):
     def query_cloudtrail(self, run_id, start_time, end_time, timeout_seconds):
-        from src.domain.ports.log_query_port import ResultadoConsulta
-        return __import__("src.domain.ports.log_query_port", fromlist=["ResultadoConsulta"]).ResultadoConsulta(
-            [], timeout_expirado=False
+        from src.domain.ports.log_query_port import QueryResult
+        return __import__("src.domain.ports.log_query_port", fromlist=["ResultadoConsulta"]).QueryResult(
+            [], timeout_expired=False
         )
 
     def query_replay_dataset(self, s3_path: str):
-        from src.domain.ports.log_query_port import ResultadoConsulta
-        return __import__("src.domain.ports.log_query_port", fromlist=["ResultadoConsulta"]).ResultadoConsulta(
-            [], timeout_expirado=False
+        from src.domain.ports.log_query_port import QueryResult
+        return __import__("src.domain.ports.log_query_port", fromlist=["ResultadoConsulta"]).QueryResult(
+            [], timeout_expired=False
         )
 
 
 class _FakeReasoning(ReasoningEngine):
     def invoke(self, system_prompt: str, user_message: str, max_tokens: int) -> str:
-        return '{"tecnica": "T1078.004", "observacion": "obs", "razonamiento": "raz"}'
+        return '{"technique": "T1078.004", "observation": "obs", "reasoning": "why"}'
 
 
 class _FakeRemediation(RemediationPort):
-    def apply(self, accion, run_id: str) -> None:
+    def apply(self, action, run_id: str) -> None:
         pass
 
     def reset(self) -> None:
@@ -155,34 +155,34 @@ def _run(run_id="r-1", mode=RunMode.LIVE, status=RunStatus.PENDING):
     )
 
 
-def _tecnica(tecnica_id, fase, status="success", recursos=None):
-    return TecnicaAtaque(
-        tecnica_id=tecnica_id,
-        nombre="Tecnica",
-        descripcion="Desc",
+def _technique(technique_id, phase, status="success", resources=None):
+    return AttackTechnique(
+        technique_id=technique_id,
+        name="Technique",
+        description="Desc",
         status=status,
-        fase=fase,
-        recursos=recursos or [],
+        phase=phase,
+        resources=resources or [],
     )
 
 
-def _decision(tecnica_id, fase="initial", aceptada=True, paso=1):
-    return DecisionAtacante(
-        paso=paso,
-        fase=fase,
-        observacion="Obs",
-        razonamiento=f"Razon para {tecnica_id}",
-        tecnica_propuesta=tecnica_id,
-        aceptada=aceptada,
-        origen=DecisionAtacanteOrigen.LLM,
-        resultado="ok",
+def _decision(technique_id, phase="initial", accepted=True, step=1):
+    return AttackerDecision(
+        step=step,
+        phase=phase,
+        observation="Obs",
+        reasoning=f"Reason for {technique_id}",
+        proposed_technique=technique_id,
+        accepted=accepted,
+        source=AttackerDecisionSource.LLM,
+        result="ok",
         timestamp=datetime(2026, 1, 1, 10, 31, 0, tzinfo=timezone.utc),
     )
 
 
 # --- POST /runs -----------------------------------------------------------
 
-def test_post_runs_exitoso_202():
+def test_post_runs_ok_202():
     handler, _, _, start_calls = _make_handler()
 
     resp = handler.lambda_handler(_event("POST", "/runs", {"mode": "replay"}), None)
@@ -207,7 +207,7 @@ def test_post_runs_default_mode_live():
     assert run.mode == RunMode.LIVE
 
 
-def test_post_runs_modo_invalido_400():
+def test_post_runs_invalid_mode_400():
     handler, _, _, _ = _make_handler()
 
     resp = handler.lambda_handler(_event("POST", "/runs", {"mode": "invalido"}), None)
@@ -218,7 +218,7 @@ def test_post_runs_modo_invalido_400():
     assert body["field"] == "mode"
 
 
-def test_post_runs_sin_token_401():
+def test_post_runs_without_token_401():
     handler, _, _, _ = _make_handler()
 
     resp = handler.lambda_handler(_event("POST", "/runs", token=None), None)
@@ -227,7 +227,7 @@ def test_post_runs_sin_token_401():
     assert "UNAUTHORIZED" in json.loads(resp["body"])["error"]
 
 
-def test_post_runs_token_incorrecto_401():
+def test_post_runs_wrong_token_401():
     handler, _, _, _ = _make_handler()
 
     resp = handler.lambda_handler(_event("POST", "/runs", token="otro-token"), None)
@@ -235,7 +235,7 @@ def test_post_runs_token_incorrecto_401():
     assert resp["statusCode"] == 401
 
 
-def test_options_no_valida_token():
+def test_options_does_not_validate_token():
     handler, _, _, _ = _make_handler()
 
     resp = handler.lambda_handler(_event("OPTIONS", "/runs", token=None), None)
@@ -245,18 +245,18 @@ def test_options_no_valida_token():
 
 # --- GET /status ----------------------------------------------------------
 
-def test_get_status_existente_200():
+def test_get_status_existing_200():
     handler, _, _, _ = _make_handler()
     run = _run(status=RunStatus.ATTACKING)
     handler._repo.save_run(run)
-    handler._repo.save_tecnica(run.run_id, _tecnica(TecnicaID.T1530, Fase.INITIAL, "success", ["arn:s3"]))
-    handler._repo.save_decision(run.run_id, _decision(TecnicaID.T1530.value, "initial"))
-    run.veredicto = Veredicto(
-        resultado=VeredictoResultado.INTENTO_BLOQUEADO,
-        severidad="alta",
-        resumen="Resumen",
-        tecnicas=["T1530"],
-        evidencia_event_ids=["evt-1"],
+    handler._repo.save_technique(run.run_id, _technique(TechniqueID.T1530, Phase.INITIAL, "success", ["arn:s3"]))
+    handler._repo.save_decision(run.run_id, _decision(TechniqueID.T1530.value, "initial"))
+    run.verdict = Verdict(
+        result=VerdictResult.ATTEMPT_BLOCKED,
+        severity="alta",
+        summary="Resumen",
+        techniques=["T1530"],
+        evidence_event_ids=["evt-1"],
     )
     handler._repo.save_run(run)
 
@@ -269,12 +269,12 @@ def test_get_status_existente_200():
     assert len(body["tecnicas"]) == 5
     t1530 = next(t for t in body["tecnicas"] if t["id"] == "T1530")
     assert t1530["inicial"] == "success"
-    assert t1530["explicacion"] == "Razon para T1530"
+    assert t1530["explicacion"] == "Reason for T1530"
     assert body["veredicto"] is not None
     assert body["veredicto"]["resultado"] == "intento_bloqueado"
 
 
-def test_get_status_no_encontrado_404():
+def test_get_status_not_found_404():
     handler, _, _, _ = _make_handler()
 
     resp = handler.lambda_handler(_event("GET", "/runs/inexistente/status"), None)
@@ -286,24 +286,24 @@ def test_get_status_no_encontrado_404():
 # --- GET /timeline --------------------------------------------------------
 
 def test_get_timeline():
-    from src.domain.entities.hallazgo import Hallazgo
+    from src.domain.entities.finding import Finding
 
     handler, _, _, _ = _make_handler()
     run = _run()
     handler._repo.save_run(run)
 
-    h = Hallazgo(
-        hallazgo_id="hal-1",
+    h = Finding(
+        finding_id="hal-1",
         run_id=run.run_id,
         event_id="evt-1",
         timestamp=datetime(2026, 1, 1, 10, 31, 5, tzinfo=timezone.utc),
         event_name="GetObject",
         source_ip="203.0.113.42",
         user_agent="aws-sdk",
-        tecnica_mitre="T1530",
-        descripcion="Lectura bucket senuelo.",
+        mitre_technique="T1530",
+        description="Decoy bucket read.",
     )
-    handler._repo.save_hallazgo(h)
+    handler._repo.save_finding(h)
 
     resp = handler.lambda_handler(_event("GET", f"/runs/{run.run_id}/timeline"), None)
 
@@ -319,19 +319,19 @@ def test_get_recommendations():
     handler, _, _, _ = _make_handler()
     run = _run()
     handler._repo.save_run(run)
-    rec = Recomendacion(
+    rec = Recommendation(
         rec_id="rec-1",
         run_id=run.run_id,
-        tipo=TipoRecomendacion.POLITICA_IAM,
-        descripcion="Revocar clave",
-        justificacion="Just.",
-        evidencia_event_ids=["evt-1"],
-        cambio_concreto="{}",
-        nivel_riesgo=NivelRiesgo.ALTO,
-        accion=AccionRemediacion.REVOCAR_CLAVE_FILTRADA,
-        estado=EstadoRecomendacion.PENDIENTE,
+        type=RecommendationType.IAM_POLICY,
+        description="Revoke the key",
+        justification="Just.",
+        evidence_event_ids=["evt-1"],
+        concrete_change="{}",
+        risk_level=RiskLevel.HIGH,
+        action=RemediationAction.REVOKE_LEAKED_KEY,
+        status=RecommendationStatus.PENDING,
     )
-    handler._repo.save_recomendacion(rec)
+    handler._repo.save_recommendation(rec)
 
     resp = handler.lambda_handler(_event("GET", f"/runs/{run.run_id}/recommendations"), None)
 
@@ -344,23 +344,23 @@ def test_get_recommendations():
 
 # --- POST /approve --------------------------------------------------------
 
-def test_post_approve_exitoso_200():
+def test_post_approve_ok_200():
     handler, _, _, _ = _make_handler()
     run = _run()
     handler._repo.save_run(run)
-    rec = Recomendacion(
+    rec = Recommendation(
         rec_id="rec-1",
         run_id=run.run_id,
-        tipo=TipoRecomendacion.POLITICA_IAM,
-        descripcion="D",
-        justificacion="J",
-        evidencia_event_ids=[],
-        cambio_concreto="{}",
-        nivel_riesgo=NivelRiesgo.ALTO,
-        accion=AccionRemediacion.REVOCAR_CLAVE_FILTRADA,
-        estado=EstadoRecomendacion.PENDIENTE,
+        type=RecommendationType.IAM_POLICY,
+        description="D",
+        justification="J",
+        evidence_event_ids=[],
+        concrete_change="{}",
+        risk_level=RiskLevel.HIGH,
+        action=RemediationAction.REVOKE_LEAKED_KEY,
+        status=RecommendationStatus.PENDING,
     )
-    handler._repo.save_recomendacion(rec)
+    handler._repo.save_recommendation(rec)
 
     resp = handler.lambda_handler(
         _event(
@@ -378,23 +378,23 @@ def test_post_approve_exitoso_200():
     assert body["operator_id"] == "ops@empresa.com"
 
 
-def test_post_approve_ya_decidida_409():
+def test_post_approve_already_decided_409():
     handler, _, _, _ = _make_handler()
     run = _run()
     handler._repo.save_run(run)
-    rec = Recomendacion(
+    rec = Recommendation(
         rec_id="rec-1",
         run_id=run.run_id,
-        tipo=TipoRecomendacion.POLITICA_IAM,
-        descripcion="D",
-        justificacion="J",
-        evidencia_event_ids=[],
-        cambio_concreto="{}",
-        nivel_riesgo=NivelRiesgo.ALTO,
-        accion=AccionRemediacion.REVOCAR_CLAVE_FILTRADA,
-        estado=EstadoRecomendacion.APROBADA,
+        type=RecommendationType.IAM_POLICY,
+        description="D",
+        justification="J",
+        evidence_event_ids=[],
+        concrete_change="{}",
+        risk_level=RiskLevel.HIGH,
+        action=RemediationAction.REVOKE_LEAKED_KEY,
+        status=RecommendationStatus.APPROVED,
     )
-    handler._repo.save_recomendacion(rec)
+    handler._repo.save_recommendation(rec)
 
     resp = handler.lambda_handler(
         _event(
@@ -412,29 +412,29 @@ def test_post_approve_ya_decidida_409():
 
 # --- POST /reject ---------------------------------------------------------
 
-def test_post_reject_exitoso_200():
+def test_post_reject_ok_200():
     handler, _, _, _ = _make_handler()
     run = _run()
     handler._repo.save_run(run)
-    rec = Recomendacion(
+    rec = Recommendation(
         rec_id="rec-1",
         run_id=run.run_id,
-        tipo=TipoRecomendacion.ALARMA,
-        descripcion="D",
-        justificacion="J",
-        evidencia_event_ids=[],
-        cambio_concreto="{}",
-        nivel_riesgo=NivelRiesgo.MEDIO,
-        accion=AccionRemediacion.ALARMA_ESCALADA,
-        estado=EstadoRecomendacion.PENDIENTE,
+        type=RecommendationType.ALARM,
+        description="D",
+        justification="J",
+        evidence_event_ids=[],
+        concrete_change="{}",
+        risk_level=RiskLevel.MEDIUM,
+        action=RemediationAction.ALARM_ESCALATION,
+        status=RecommendationStatus.PENDING,
     )
-    handler._repo.save_recomendacion(rec)
+    handler._repo.save_recommendation(rec)
 
     resp = handler.lambda_handler(
         _event(
             "POST",
             f"/runs/{run.run_id}/recommendations/rec-1/reject",
-            {"operator_id": "ops@empresa.com", "reason": "No aplica"},
+            {"operator_id": "ops@empresa.com", "reason": "Not applicable"},
             path_params={"runId": run.run_id, "recId": "rec-1"},
         ),
         None,
@@ -475,7 +475,7 @@ def test_post_killswitch_200():
     )
 
     assert resp["statusCode"] == 200
-    assert kill_switch.activado is True
+    assert kill_switch.activated is True
     body = json.loads(resp["body"])
     assert body["killswitch"] == "activated"
     assert body["operator_id"] == "ops@empresa.com"
@@ -483,16 +483,16 @@ def test_post_killswitch_200():
 
 # --- GET /score -----------------------------------------------------------
 
-def test_get_score_listo_200():
+def test_get_score_ready_200():
     handler, _, _, _ = _make_handler()
     run = _run(status=RunStatus.REATTACKING)
     handler._repo.save_run(run)
-    handler._repo.save_tecnica(run.run_id, _tecnica(TecnicaID.T1530, Fase.INITIAL, "success", ["arn:s3"]))
-    handler._repo.save_tecnica(run.run_id, _tecnica(TecnicaID.T1530, Fase.REATTACK, "blocked", []))
-    run.recursos_tocados = ["arn:s3"]
-    run.segundos_deteccion = 60.0
+    handler._repo.save_technique(run.run_id, _technique(TechniqueID.T1530, Phase.INITIAL, "success", ["arn:s3"]))
+    handler._repo.save_technique(run.run_id, _technique(TechniqueID.T1530, Phase.REATTACK, "blocked", []))
+    run.resources_touched = ["arn:s3"]
+    run.detection_seconds = 60.0
     handler._repo.save_run(run)
-    CalcularPuntaje(handler._repo).ejecutar(run.run_id)
+    CalculateScore(handler._repo).execute(run.run_id)
 
     resp = handler.lambda_handler(_event("GET", f"/runs/{run.run_id}/score"), None)
 
@@ -504,7 +504,7 @@ def test_get_score_listo_200():
     assert "breakdown" in body
 
 
-def test_get_score_no_listo_422():
+def test_get_score_not_ready_422():
     handler, _, _, _ = _make_handler()
     run = _run(status=RunStatus.ATTACKING)
     handler._repo.save_run(run)
@@ -515,9 +515,9 @@ def test_get_score_no_listo_422():
     assert json.loads(resp["body"])["error"] == "SCORE_NOT_READY"
 
 
-# --- Endpoint no encontrado -----------------------------------------------
+# --- Endpoint not found -----------------------------------------------
 
-def test_endpoint_no_encontrado_404():
+def test_endpoint_not_found_404():
     handler, _, _, _ = _make_handler()
 
     resp = handler.lambda_handler(_event("GET", "/runs/r-1/otro"), None)
@@ -527,7 +527,7 @@ def test_endpoint_no_encontrado_404():
 
 # --- CORS -----------------------------------------------------------------
 
-def test_response_tiene_cors():
+def test_response_carries_cors():
     handler, _, _, _ = _make_handler()
     run = _run()
     handler._repo.save_run(run)

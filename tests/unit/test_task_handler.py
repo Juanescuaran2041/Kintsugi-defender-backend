@@ -1,4 +1,4 @@
-"""Tests para TaskHandler (G4, tarea 4.2) con fakes de todos los puertos."""
+"""Tests for TaskHandler (G4, task 4.2) with fakes for every port."""
 
 import json
 from datetime import datetime, timezone
@@ -7,15 +7,15 @@ from unittest.mock import MagicMock
 import pytest
 
 from src.adapters.inbound.task_handler import TaskHandler
-from src.domain.entities.decision import DecisionAtacante, DecisionAtacanteOrigen
+from src.domain.entities.decision import AttackerDecision, AttackerDecisionSource
 from src.domain.entities.run import Run, RunMode, RunStatus
-from src.domain.entities.tecnica_ataque import (
-    Fase,
-    TecnicaAtaque,
-    TecnicaID,
-    TecnicaStatus,
+from src.domain.entities.attack_technique import (
+    Phase,
+    AttackTechnique,
+    TechniqueID,
+    TechniqueStatus,
 )
-from src.domain.ports.log_query_port import ResultadoConsulta
+from src.domain.ports.log_query_port import QueryResult
 from src.shared.config import Config
 from tests.unit.fakes.fake_run_repository import FakeRunRepository
 
@@ -23,7 +23,7 @@ from tests.unit.fakes.fake_run_repository import FakeRunRepository
 class _FakeKillSwitch:
     def __init__(self, activo=False) -> None:
         self.activo = activo
-        self.desactivado = False
+        self.deactivated = False
 
     def is_active(self) -> bool:
         return self.activo
@@ -32,53 +32,53 @@ class _FakeKillSwitch:
         self.activo = True
 
     def deactivate(self) -> None:
-        self.desactivado = True
+        self.deactivated = True
         self.activo = False
 
 
 class _FakeReasoning:
     def __init__(self, debe_fallar: bool = False) -> None:
         self.debe_fallar = debe_fallar
-        self.llamadas = 0
+        self.calls = 0
 
     def invoke(self, system_prompt: str, user_message: str, max_tokens: int) -> str:
-        self.llamadas += 1
+        self.calls += 1
         if self.debe_fallar:
             raise RuntimeError("Bedrock caido")
-        return '{"tecnica": "T1078.004", "observacion": "obs", "razonamiento": "raz"}'
+        return '{"technique": "T1078.004", "observation": "obs", "reasoning": "why"}'
 
 
 class _FakeAttackTools:
     def __init__(self) -> None:
-        self.ejecutadas = []
+        self.executed = []
 
-    def target_arn(self, tecnica_id: TecnicaID) -> str:
-        return f"arn:aws:{tecnica_id.value}"
+    def target_arn(self, technique_id: TechniqueID) -> str:
+        return f"arn:aws:{technique_id.value}"
 
     def validate_target_arn(self, arn: str) -> bool:
         return True
 
-    def execute(self, tecnica_id: TecnicaID):
-        from src.domain.ports.attack_tools_port import ResultadoTecnica
+    def execute(self, technique_id: TechniqueID):
+        from src.domain.ports.attack_tools_port import TechniqueResult
 
-        self.ejecutadas.append(tecnica_id)
-        return ResultadoTecnica(TecnicaStatus.SUCCESS, recursos=[self.target_arn(tecnica_id)])
+        self.executed.append(technique_id)
+        return TechniqueResult(TechniqueStatus.SUCCESS, resources=[self.target_arn(technique_id)])
 
 
 class _FakeLogQuery:
     def query_cloudtrail(self, run_id, start_time, end_time, timeout_seconds):
-        return ResultadoConsulta([], timeout_expirado=False)
+        return QueryResult([], timeout_expired=False)
 
     def query_replay_dataset(self, s3_path: str):
-        return ResultadoConsulta([], timeout_expirado=False)
+        return QueryResult([], timeout_expired=False)
 
 
 class _FakeRemediation:
     def __init__(self) -> None:
-        self.aplicadas = []
+        self.applied = []
 
-    def apply(self, accion, run_id: str) -> None:
-        self.aplicadas.append((accion.value, run_id))
+    def apply(self, action, run_id: str) -> None:
+        self.applied.append((action.value, run_id))
 
     def reset(self) -> None:
         pass
@@ -150,7 +150,7 @@ def _run(run_id="r-1", mode=RunMode.LIVE, status=RunStatus.PENDING):
     )
 
 
-def test_init_run_crea_run_y_desactiva_killswitch():
+def test_init_run_creates_run_and_disables_killswitch():
     handler, kill_switch, _, _, _, _ = _make_handler(kill_switch_activo=True)
 
     resp = handler.lambda_handler(
@@ -162,8 +162,8 @@ def test_init_run_crea_run_y_desactiva_killswitch():
     assert body["run_id"] == "r-nuevo"
     assert body["status"] == "pending"
     assert body["mode"] == "replay"
-    assert "task_token" not in body  # lo entrega Step Functions en wait_approval
-    assert kill_switch.desactivado is True
+    assert "task_token" not in body  # Step Functions supplies it in wait_approval
+    assert kill_switch.deactivated is True
 
     run = handler._repo.get_run("r-nuevo")
     assert run is not None
@@ -171,7 +171,7 @@ def test_init_run_crea_run_y_desactiva_killswitch():
     assert run.task_token is None
 
 
-def test_check_killswitch_retorna_estado():
+def test_check_killswitch_returns_state():
     handler, kill_switch, _, _, _, _ = _make_handler(kill_switch_activo=True)
     handler._repo.save_run(_run())
 
@@ -183,7 +183,7 @@ def test_check_killswitch_retorna_estado():
     assert json.loads(resp["body"])["active"] is True
 
 
-def test_wait_approval_guarda_token_y_estado():
+def test_wait_approval_stores_token_and_status():
     handler, _, _, _, _, _ = _make_handler()
     handler._repo.save_run(_run())
 
@@ -206,7 +206,7 @@ def test_wait_approval_guarda_token_y_estado():
     assert run.task_token == "token-abc123"
 
 
-def test_mark_interrupted_cambia_estado():
+def test_mark_interrupted_changes_status():
     handler, _, _, _, _, _ = _make_handler()
     handler._repo.save_run(_run())
 
@@ -223,7 +223,7 @@ def test_mark_interrupted_cambia_estado():
     assert run.interrupted_reason == "Kill switch"
 
 
-def test_accion_desconocida_400():
+def test_unknown_action_400():
     handler, _, _, _, _, _ = _make_handler()
 
     resp = handler.lambda_handler({"action": "no_existe"}, None)
@@ -232,7 +232,7 @@ def test_accion_desconocida_400():
     assert json.loads(resp["body"])["error"] == "VALIDATION_ERROR"
 
 
-def test_run_no_encontrado_404():
+def test_run_not_found_404():
     handler, _, _, _, _, _ = _make_handler()
 
     resp = handler.lambda_handler(
@@ -242,53 +242,53 @@ def test_run_no_encontrado_404():
     assert resp["statusCode"] == 404
 
 
-def test_execute_attack_con_fallback_ejecuta_tecnicas():
+def test_execute_attack_with_fallback_runs_techniques():
     handler, _, reasoning, attack_tools, _, _ = _make_handler(reasoning_falla=True)
     handler._repo.save_run(_run())
 
     resp = handler.lambda_handler(
-        {"action": "execute_attack", "run_id": "r-1", "fase": "initial"}, None
+        {"action": "execute_attack", "run_id": "r-1", "phase": "initial"}, None
     )
 
     assert resp["statusCode"] == 200
-    # Fallback ejecuta las 5 tecnicas del catalogo.
-    assert len(attack_tools.ejecutadas) == 5
-    assert attack_tools.ejecutadas[0] == TecnicaID.T1078_004
-    assert reasoning.llamadas == 5  # una por cada tecnica
+    # The fallback runs the 5 techniques of the catalog.
+    assert len(attack_tools.executed) == 5
+    assert attack_tools.executed[0] == TechniqueID.T1078_004
+    assert reasoning.calls == 5  # one per technique
 
-    tecnicas = handler._repo.list_tecnicas("r-1", Fase.INITIAL)
-    assert len(tecnicas) == 5
-    assert all(t.status == TecnicaStatus.SUCCESS for t in tecnicas)
+    techniques = handler._repo.list_techniques("r-1", Phase.INITIAL)
+    assert len(techniques) == 5
+    assert all(t.status == TechniqueStatus.SUCCESS for t in techniques)
 
 
-def test_score_llama_calcular_puntaje():
+def test_score_calls_calculate_score():
     handler, _, _, _, _, _ = _make_handler()
     run = _run(status=RunStatus.REATTACKING)
     handler._repo.save_run(run)
 
-    handler._repo.save_tecnica(
+    handler._repo.save_technique(
         "r-1",
-        TecnicaAtaque(
-            tecnica_id=TecnicaID.T1530,
-            nombre="T1530",
-            descripcion="Desc",
-            status=TecnicaStatus.SUCCESS,
-            fase=Fase.INITIAL,
-            recursos=["arn:s3"],
+        AttackTechnique(
+            technique_id=TechniqueID.T1530,
+            name="T1530",
+            description="Desc",
+            status=TechniqueStatus.SUCCESS,
+            phase=Phase.INITIAL,
+            resources=["arn:s3"],
         ),
     )
-    handler._repo.save_tecnica(
+    handler._repo.save_technique(
         "r-1",
-        TecnicaAtaque(
-            tecnica_id=TecnicaID.T1530,
-            nombre="T1530",
-            descripcion="Desc",
-            status=TecnicaStatus.BLOCKED,
-            fase=Fase.REATTACK,
+        AttackTechnique(
+            technique_id=TechniqueID.T1530,
+            name="T1530",
+            description="Desc",
+            status=TechniqueStatus.BLOCKED,
+            phase=Phase.REATTACK,
         ),
     )
-    run.recursos_tocados = ["arn:s3"]
-    run.segundos_deteccion = 60.0
+    run.resources_touched = ["arn:s3"]
+    run.detection_seconds = 60.0
     handler._repo.save_run(run)
 
     resp = handler.lambda_handler({"action": "score", "run_id": "r-1"}, None)
@@ -300,18 +300,18 @@ def test_score_llama_calcular_puntaje():
     assert body["delta"] is not None
 
 
-def test_apply_sin_aprobadas_no_aplica_nada():
-    """Rechazarlo todo no rompe el workflow (R7.4)."""
+def test_apply_with_nothing_approved_applies_nothing():
+    """Rejecting everything does not break the workflow (R7.4)."""
     handler, _, _, _, _, _ = _make_handler()
     handler._repo.save_run(_run())
 
     resp = handler.lambda_handler({"action": "apply", "run_id": "r-1"}, None)
 
     assert resp["statusCode"] == 200
-    assert json.loads(resp["body"])["aplicadas"] == []
+    assert json.loads(resp["body"])["applied"] == []
 
 
-def test_seal_retorna_integridad():
+def test_seal_returns_integrity():
     handler, _, _, _, _, evidence_store = _make_handler()
     handler._repo.save_run(_run())
 
@@ -319,21 +319,21 @@ def test_seal_retorna_integridad():
 
     assert resp["statusCode"] == 200
     body = json.loads(resp["body"])
-    assert body["integridad"] == "ok"
+    assert body["integrity"] == "ok"
     assert evidence_store.sellado is not None
 
 
-def test_recommend_con_llm_falla_retorna_lista_vacia():
+def test_recommend_with_failing_llm_returns_empty_list():
     handler, _, reasoning, _, _, _ = _make_handler(reasoning_falla=True)
     handler._repo.save_run(_run())
 
     resp = handler.lambda_handler({"action": "recommend", "run_id": "r-1"}, None)
 
     assert resp["statusCode"] == 200
-    assert reasoning.llamadas == 1
+    assert reasoning.calls == 1
 
 
-def test_investigate_con_llm_falla_no_cadena():
+def test_investigate_with_failing_llm_does_not_chain():
     handler, _, reasoning, _, _, _ = _make_handler(reasoning_falla=True)
     handler._repo.save_run(_run())
 
@@ -349,7 +349,7 @@ def test_investigate_con_llm_falla_no_cadena():
     )
 
     assert resp["statusCode"] == 200
-    assert reasoning.llamadas >= 1
+    assert reasoning.calls >= 1
 
 
 if __name__ == "__main__":

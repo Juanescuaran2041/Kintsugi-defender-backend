@@ -1,11 +1,11 @@
-"""Adaptador simulado para AttackToolsPort (G2, tarea 2.3).
+"""Simulated adapter for AttackToolsPort (G2, task 2.3).
 
-Cuando `SIMULATED_LAB=1`, simula el laboratorio en lugar de hacer llamadas
-reales a AWS. Una técnica devuelve `AccessDenied` (BLOCKED/DETECTED) **solo si**
-se aplicó la acción de remediación que la cubre, según el mapeo `CUBRE` (D13).
+With `SIMULATED_LAB=1` the lab is simulated instead of calling AWS for real. A
+technique returns `AccessDenied` (BLOCKED/DETECTED) **only if** the remediation
+action that covers it has been applied, per the `COVERS` map (D13).
 
-Implementa `AttackToolsPort`. Necesita un `RunRepository` para consultar qué
-recomendaciones están aplicadas en el run actual.
+Implements `AttackToolsPort`. It needs a `RunRepository` to look up which
+recommendations are applied on the current run.
 """
 
 from __future__ import annotations
@@ -14,30 +14,30 @@ import json
 import logging
 from typing import Any
 
-from src.domain.entities.recomendacion import (
-    AccionRemediacion,
-    CUBRE,
-    EstadoRecomendacion,
+from src.domain.entities.recommendation import (
+    RemediationAction,
+    COVERS,
+    RecommendationStatus,
 )
-from src.domain.entities.tecnica_ataque import TecnicaID, TecnicaStatus
-from src.domain.ports.attack_tools_port import AttackToolsPort, ResultadoTecnica
+from src.domain.entities.attack_technique import TechniqueID, TechniqueStatus
+from src.domain.ports.attack_tools_port import AttackToolsPort, TechniqueResult
 from src.domain.ports.run_repository import RunRepository
 from src.shared.config import Config
 
 logger = logging.getLogger(__name__)
 
-# ARN objetivo por técnica (simulado).
-TECNICA_TARGET_ARN: dict[TecnicaID, str] = {
-    TecnicaID.T1078_004: "arn:aws:sts::*:get-caller-identity",
-    TecnicaID.T1087_004: "arn:aws:iam::*:user",
-    TecnicaID.T1526: "arn:aws:s3:::*",
-    TecnicaID.T1530: "arn:aws:s3:::decoy/*",
-    TecnicaID.IAM_ESCALATION: "arn:aws:iam::*:policy",
+# Target ARN per technique (simulated).
+TECHNIQUE_TARGET_ARN: dict[TechniqueID, str] = {
+    TechniqueID.T1078_004: "arn:aws:sts::*:get-caller-identity",
+    TechniqueID.T1087_004: "arn:aws:iam::*:user",
+    TechniqueID.T1526: "arn:aws:s3:::*",
+    TechniqueID.T1530: "arn:aws:s3:::decoy/*",
+    TechniqueID.IAM_ESCALATION: "arn:aws:iam::*:policy",
 }
 
 
 class SimulatedLab(AttackToolsPort):
-    """Implementación simulada de AttackToolsPort para desarrollo/local."""
+    """Simulated AttackToolsPort implementation for local development."""
 
     def __init__(
         self,
@@ -47,96 +47,96 @@ class SimulatedLab(AttackToolsPort):
         self._config = config
         self._repo = run_repository
         self._run_id: str | None = None
-        self._applied_actions: set[AccionRemediacion] = set()
+        self._applied_actions: set[RemediationAction] = set()
 
-    # --- Configuración del run actual ----------------------------------
+    # --- Current run setup ----------------------------------------------
 
     def set_run_id(self, run_id: str) -> None:
-        """Establece el run actual y recalcula las acciones aplicadas."""
+        """Sets the current run and recomputes the applied actions."""
         self._run_id = run_id
-        self._recalcular_aplicadas()
+        self._refresh_applied()
 
-    def _recalcular_aplicadas(self) -> None:
-        """Recupera las recomendaciones aplicadas del run actual."""
+    def _refresh_applied(self) -> None:
+        """Reloads the applied recommendations of the current run."""
         if self._repo is None:
             return
         self._applied_actions = set()
         if self._run_id is None:
             return
-        for rec in self._repo.list_recomendaciones(self._run_id):
-            if rec.estado == EstadoRecomendacion.APLICADA:
-                self._applied_actions.add(rec.accion)
+        for rec in self._repo.list_recommendations(self._run_id):
+            if rec.status == RecommendationStatus.APPLIED:
+                self._applied_actions.add(rec.action)
 
     # --- AttackToolsPort ----------------------------------------------
 
-    def target_arn(self, tecnica_id: TecnicaID) -> str:
-        """Retorna el ARN objetivo simulado para una técnica."""
-        return TECNICA_TARGET_ARN.get(
-            tecnica_id, f"arn:aws:simulado::*:{tecnica_id.value}"
+    def target_arn(self, technique_id: TechniqueID) -> str:
+        """Returns the simulated target ARN of a technique."""
+        return TECHNIQUE_TARGET_ARN.get(
+            technique_id, f"arn:aws:simulated::*:{technique_id.value}"
         )
 
     def validate_target_arn(self, arn: str) -> bool:
-        """En modo simulado, todos los ARNs son válidos."""
+        """In simulated mode every ARN is valid."""
         return True
 
-    def execute(self, tecnica_id: TecnicaID) -> ResultadoTecnica:
-        """Ejecuta una técnica simulada.
+    def execute(self, technique_id: TechniqueID) -> TechniqueResult:
+        """Runs a simulated technique.
 
-        Retorna BLOCKED o DETECTED si una acción aplicada cubre esta técnica
-        (según CUBRE). De lo contrario, retorna SUCCESS.
+        Returns BLOCKED or DETECTED when an applied action covers this technique
+        (per COVERS). Otherwise it returns SUCCESS.
         """
-        # Recalcar acciones aplicadas por si cambió el estado del run.
-        self._recalcular_aplicadas()
+        # Reload the applied actions in case the run state changed.
+        self._refresh_applied()
 
-        # Verificar si alguna acción aplicada cubre esta técnica.
-        for accion in self._applied_actions:
-            cobertura = CUBRE.get(accion, {})
-            if tecnica_id in cobertura:
-                estado = cobertura[tecnica_id]
+        # Check whether any applied action covers this technique.
+        for action in self._applied_actions:
+            coverage = COVERS.get(action, {})
+            if technique_id in coverage:
+                status = coverage[technique_id]
                 logger.info(
-                    "Técnica %s en run %s: %s por acción aplicada %s",
-                    tecnica_id,
+                    "Technique %s on run %s: %s because of applied action %s",
+                    technique_id,
                     self._run_id,
-                    estado.value,
-                    accion.value,
+                    status.value,
+                    action.value,
                 )
-                return ResultadoTecnica(
-                    status=estado,
+                return TechniqueResult(
+                    status=status,
                     raw_response=json.dumps(
                         {
                             "Error": {
                                 "Code": "AccessDenied"
-                                if estado == TecnicaStatus.BLOCKED
+                                if status == TechniqueStatus.BLOCKED
                                 else "Detected",
-                                "Message": f"Acceso denegado por política aplicada: {accion.value}",
+                                "Message": f"Access denied by the applied policy: {action.value}",
                             }
                         }
                     ),
-                    error_detail=f"Bloqueado por remediación aplicada: {accion.value}",
-                    recursos=[],
+                    error_detail=f"Blocked by the applied remediation: {action.value}",
+                    resources=[],
                 )
 
-        # Sin remediación aplicada que lo cubra: éxito.
-        return ResultadoTecnica(
-            status=TecnicaStatus.SUCCESS,
+        # No applied remediation covers it: success.
+        return TechniqueResult(
+            status=TechniqueStatus.SUCCESS,
             raw_response=json.dumps(
-                {"simulado": True, "tecnica": tecnica_id.value, "resultado": "success"}
+                {"simulated": True, "technique": technique_id.value, "result": "success"}
             ),
-            recursos=[self.target_arn(tecnica_id)],
+            resources=[self.target_arn(technique_id)],
         )
 
     # --- RemediationPort -----------------------------------------------
 
-    def apply(self, accion: AccionRemediacion, run_id: str) -> None:
-        """No hay nada que cambiar: execute() lee del repositorio lo ya aplicado."""
+    def apply(self, action: RemediationAction, run_id: str) -> None:
+        """Nothing to change: execute() reads what is applied from the repository."""
 
-    # --- API adicional para pruebas -----------------------------------
+    # --- Extra test-only API ---------------------------------------------
 
-    def set_applied_actions(self, acciones: set[AccionRemediacion]) -> None:
-        """Establece directamente las acciones aplicadas (para tests)."""
-        self._applied_actions = set(acciones)
+    def set_applied_actions(self, actions: set[RemediationAction]) -> None:
+        """Sets the applied actions directly (test helper)."""
+        self._applied_actions = set(actions)
 
     def reset(self) -> None:
-        """Limpia el estado del run actual."""
+        """Clears the state of the current run."""
         self._run_id = None
         self._applied_actions = set()
