@@ -415,7 +415,10 @@ class ApiHandler:
 
         try:
             answer = self._assistant.execute(run_id, message.strip(), pairs)
-        except InfrastructureError:
+        except InfrastructureError as exc:
+            # The operator only sees "unavailable", so the reason has to be logged
+            # or a provider quota looks the same as a timeout.
+            logger.warning("Chat unavailable for run %s: %s", run_id, exc)
             # Not mapped in handle(), so without this the operator gets a 500.
             raise _ApiError(503, "CHAT_UNAVAILABLE", "El asistente no está disponible.") from None
         return self._response(200, {"answer": answer})

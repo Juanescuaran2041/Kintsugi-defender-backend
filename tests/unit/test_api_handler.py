@@ -11,6 +11,7 @@ Valida:
 """
 
 import json
+import logging
 from datetime import datetime, timezone
 from unittest.mock import MagicMock
 
@@ -652,3 +653,18 @@ def test_response_carries_cors():
 if __name__ == "__main__":
     import sys
     sys.exit(pytest.main([__file__, "-v"]))
+
+
+def test_post_chat_logs_why_it_is_unavailable(caplog):
+    """The operator only reads "unavailable": the cause has to reach the log."""
+    chat = FakeChatEngine(error=InfrastructureError("rate limit reached (RPD): 100 used"))
+    handler, _, _, _ = _make_handler(chat=chat)
+    handler._repo.save_run(_run())
+
+    with caplog.at_level(logging.WARNING):
+        resp = handler.lambda_handler(
+            _event("POST", "/runs/r-1/chat", {"message": "Estado?"}), None
+        )
+
+    assert resp["statusCode"] == 503
+    assert "rate limit reached (RPD)" in caplog.text
