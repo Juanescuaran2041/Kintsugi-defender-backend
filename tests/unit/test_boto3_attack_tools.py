@@ -164,7 +164,7 @@ def test_execute_t1530_success():
     result = tools.execute(TechniqueID.T1530)
 
     assert result.status == TechniqueStatus.SUCCESS
-    assert "decoy-data.json" in result.resources[0]
+    assert "datos-senuelo.json" in result.resources[0]
 
 
 def test_execute_t1098_001_blocked_by_the_boundary():

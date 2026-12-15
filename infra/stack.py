@@ -28,8 +28,16 @@ ROOT = Path(__file__).resolve().parents[1]
 MODEL = "us.anthropic.claude-haiku-4-5-20251001-v1:0"
 # On new accounts the Bedrock quota can be 0 in one region and not in another.
 MODEL_REGION = "us-west-2"
+
+
+def _bedrock_arns(account: str) -> list[str]:
+    """The us.* inference profile routes across several regions (D17)."""
+    return [
+        f"arn:aws:bedrock:{MODEL_REGION}:{account}:inference-profile/{MODEL}",
+        f"arn:aws:bedrock:us-*::foundation-model/{MODEL.removeprefix('us.')}",
+    ]
 DECOY_USER_NAME = "kintsugi-decoy"
-DECOY_OBJECT_KEY = "decoy-data.json"
+DECOY_OBJECT_KEY = "datos-senuelo.json"
 # These must match TECHNIQUE_TARGET_ARN in the attack adapters.
 ALLOWLIST = [
     "arn:aws:sts::*:get-caller-identity",
@@ -51,11 +59,11 @@ class KintsugiStack(Stack):
         simulated = self.node.try_get_context("simulated_lab") == "1"
         web_dist = self.node.try_get_context("web_dist")
 
-        decoy = self._bucket("Decoy")
-        data = self._bucket("Data")
-        trail_logs = self._bucket("TrailLogs")
+        decoy = self._bucket("Senuelo")
+        data = self._bucket("Datos")
+        trail_logs = self._bucket("Rastro")
         evidence = s3.Bucket(
-            self, "Evidence", object_lock_enabled=True, enforce_ssl=True,
+            self, "Evidencia", object_lock_enabled=True, enforce_ssl=True,
             block_public_access=s3.BlockPublicAccess.BLOCK_ALL,
             removal_policy=RemovalPolicy.DESTROY,  # scripts/teardown.py empties it first
         )
@@ -69,7 +77,7 @@ class KintsugiStack(Stack):
 
         decoy_key = self._decoy_user(decoy)
         token = secretsmanager.Secret(
-            self, "OperatorToken", secret_name="kintsugi/operator-token",
+            self, "TokenOperador", secret_name="kintsugi/operator-token",
             generate_secret_string=secretsmanager.SecretStringGenerator(
                 password_length=40, exclude_punctuation=True
             ),
@@ -80,7 +88,7 @@ class KintsugiStack(Stack):
         self._athena(data, trail_logs)
 
         s3deploy.BucketDeployment(
-            self, "DecoyObject", destination_bucket=decoy,
+            self, "ObjetoSenuelo", destination_bucket=decoy,
             sources=[s3deploy.Source.json_data(DECOY_OBJECT_KEY, {"notice": "fictitious lab data"})],
         )
         events = json.loads((ROOT / "tests/fixtures/cloudtrail_replay.json").read_text(encoding="utf-8"))
@@ -107,7 +115,7 @@ class KintsugiStack(Stack):
         }
         code = lambda_.Code.from_asset(str(ROOT), exclude=["*", "!src", "!src/**", "**/__pycache__"])
 
-        task_fn = self._function("Task", "src.adapters.inbound.lambdas.task", code, env, Duration.minutes(15))
+        task_fn = self._function("Tarea", "src.adapters.inbound.lambdas.task", code, env, Duration.minutes(15))
         api_fn = self._function("Api", "src.adapters.inbound.lambdas.api", code, env, Duration.seconds(29))
 
         machine = self._workflow(task_fn)
@@ -124,9 +132,13 @@ class KintsugiStack(Stack):
             kill_switch.grant_read(fn)
             kill_switch.grant_write(fn)
         token.grant_read(api_fn)
+        # consult_assistant answers from the API Lambda: Bedrock, nothing else.
+        api_fn.add_to_role_policy(iam.PolicyStatement(
+            actions=["bedrock:InvokeModel"], resources=_bedrock_arns(self.account)
+        ))
         # Empty until scripts/set_llm.py stores a fallback provider.
         llm = secretsmanager.Secret(
-            self, "ExternalLlm", secret_name="kintsugi/llm",
+            self, "LlmExterno", secret_name="kintsugi/llm",
             secret_string_value=SecretValue.unsafe_plain_text("{}"),
         )
         llm.grant_read(task_fn)
@@ -149,6 +161,7 @@ class KintsugiStack(Stack):
             ],
             apigw.HttpMethod.POST: [
                 "/runs", "/killswitch", "/runs/{runId}/verify-evidence",
+                "/runs/{runId}/chat",
                 "/runs/{runId}/recommendations/{recId}/approve",
                 "/runs/{runId}/recommendations/{recId}/reject",
             ],
@@ -166,7 +179,7 @@ class KintsugiStack(Stack):
             subscribers=[budgets.CfnBudget.SubscriberProperty(subscription_type="EMAIL", address=email or "")],
         )
         budgets.CfnBudget(
-            self, "Budget",
+            self, "Presupuesto",
             budget=budgets.CfnBudget.BudgetDataProperty(
                 budget_name="kintsugi", budget_type="COST", time_unit="MONTHLY",
                 budget_limit=budgets.CfnBudget.SpendProperty(amount=10, unit="USD"),
@@ -175,9 +188,9 @@ class KintsugiStack(Stack):
         )
 
         CfnOutput(self, "ApiUrl", value=http.api_endpoint)
-        CfnOutput(self, "OperatorTokenSecret", value=token.secret_name)
-        CfnOutput(self, "EvidenceBucket", value=evidence.bucket_name)
-        CfnOutput(self, "DecoyBucket", value=decoy.bucket_name)
+        CfnOutput(self, "TokenOperadorSecreto", value=token.secret_name)
+        CfnOutput(self, "BucketEvidencia", value=evidence.bucket_name)
+        CfnOutput(self, "BucketSenuelo", value=decoy.bucket_name)
         if web_dist:
             self._site(Path(web_dist))
 
@@ -196,11 +209,11 @@ class KintsugiStack(Stack):
             iam.PolicyStatement(actions=["s3:GetObject"], resources=[decoy.arn_for_objects("*")]),
         ]
         boundary = iam.ManagedPolicy(self, "Boundary", statements=allowed)
-        user = iam.User(self, "DecoyUser", user_name=DECOY_USER_NAME, permissions_boundary=boundary)
-        iam.Policy(self, "DecoyBase", policy_name="KintsugiDecoyBase", statements=allowed, users=[user])
-        key = iam.AccessKey(self, "LeakedKey", user=user)
+        user = iam.User(self, "Senuelo_", user_name=DECOY_USER_NAME, permissions_boundary=boundary)
+        iam.Policy(self, "BaseSenuelo", policy_name="KintsugiDecoyBase", statements=allowed, users=[user])
+        key = iam.AccessKey(self, "ClaveFiltrada", user=user)
         return secretsmanager.Secret(
-            self, "KeySecret", secret_name="kintsugi/decoy-key",
+            self, "ClaveSecreto", secret_name="kintsugi/decoy-key",
             secret_object_value={
                 "access_key_id": SecretValue.unsafe_plain_text(key.access_key_id),
                 "secret_access_key": key.secret_access_key,
@@ -217,7 +230,7 @@ class KintsugiStack(Stack):
             ),
         )
         database = glue.CfnDatabase(
-            self, "Database", catalog_id=self.account,
+            self, "Base", catalog_id=self.account,
             database_input=glue.CfnDatabase.DatabaseInputProperty(name="kintsugi"),
         )
         json_serde = "org.openx.data.jsonserde.JsonSerDe"
@@ -263,11 +276,7 @@ class KintsugiStack(Stack):
             task_fn.add_to_role_policy(iam.PolicyStatement(actions=actions, resources=resources))
 
         arn = f"arn:aws:%s:{self.region}:{self.account}:%s"
-        # The us.* inference profile routes across several regions (D17).
-        allow(["bedrock:InvokeModel"], [
-            f"arn:aws:bedrock:{MODEL_REGION}:{self.account}:inference-profile/{MODEL}",
-            f"arn:aws:bedrock:us-*::foundation-model/{MODEL.removeprefix('us.')}",
-        ])
+        allow(["bedrock:InvokeModel"], _bedrock_arns(self.account))
         allow(
             ["athena:StartQueryExecution", "athena:GetQueryExecution", "athena:GetQueryResults"],
             [arn % ("athena", "workgroup/kintsugi")],
@@ -332,11 +341,11 @@ class KintsugiStack(Stack):
             init_step.next(wait("WaitReset")).next(attack).next(investigate).next(recommend)
             .next(approve).next(apply).next(wait("WaitIam")).next(reattack).next(score_step).next(seal)
         )
-        return sfn.StateMachine(self, "Workflow", definition_body=sfn.DefinitionBody.from_chainable(chain))
+        return sfn.StateMachine(self, "Flujo", definition_body=sfn.DefinitionBody.from_chainable(chain))
 
     def _site(self, dist: Path) -> None:
         """Dashboard on a private S3 bucket + CloudFront with OAC (frontend F5)."""
-        bucket = self._bucket("Site")
+        bucket = self._bucket("Sitio")
         cdn = cloudfront.Distribution(
             self, "Cdn", default_root_object="index.html",
             default_behavior=cloudfront.BehaviorOptions(
@@ -349,7 +358,7 @@ class KintsugiStack(Stack):
             ],
         )
         s3deploy.BucketDeployment(
-            self, "SiteFiles", destination_bucket=bucket, distribution=cdn,
+            self, "SitioArchivos", destination_bucket=bucket, distribution=cdn,
             sources=[s3deploy.Source.asset(str(dist))],
         )
-        CfnOutput(self, "SiteUrl", value=f"https://{cdn.distribution_domain_name}")
+        CfnOutput(self, "SitioUrl", value=f"https://{cdn.distribution_domain_name}")

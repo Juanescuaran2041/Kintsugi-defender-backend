@@ -33,7 +33,7 @@ EVENT_NAME_BY_TECHNIQUE: dict[TechniqueID, str] = {
     TechniqueID.IAM_ESCALATION: "AttachUserPolicy",
 }
 
-_DECOY_OBJECT = "decoy-data.json"
+_DECOY_OBJECT = "datos-senuelo.json"
 # AWS replies that mean "the defence stopped it".
 _DENIED = {"AccessDenied", "AccessDeniedException", "InvalidClientTokenId", "InvalidAccessKeyId"}
 # action -> (inline policy name, denied operation, resource)
@@ -47,8 +47,8 @@ _DENIALS = {
 }
 # action -> (rule and alarm name, service, event)
 _ALARMS = {
-    RemediationAction.ALARM_LEAKED_KEY: ("KintsugiLeakedKey", "sts", "GetCallerIdentity"),
-    RemediationAction.ALARM_ESCALATION: ("KintsugiEscalation", "iam", "AttachUserPolicy"),
+    RemediationAction.ALARM_LEAKED_KEY: ("KintsugiClaveFiltrada", "sts", "GetCallerIdentity"),
+    RemediationAction.ALARM_ESCALATION: ("KintsugiEscalada", "iam", "AttachUserPolicy"),
 }
 
 # Target resource ARN per technique (built from config).
