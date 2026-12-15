@@ -162,3 +162,7 @@ El atacante solo actúa sobre recursos de una lista permitida, dentro de una cue
     <td align="center"><a href="https://github.com/JD-ACUR"><img src="https://github.com/JD-ACUR.png" width="96" alt=""><br><b>Juan David Acosta Urbano</b></a></td>
   </tr>
 </table>
+
+### Bedrock en otra cuenta
+
+Por defecto, las funciones usan Bedrock en la cuenta del despliegue. Para usar otra cuenta, configura la clave de contexto CDK `bedrock_role_arn` en `cdk.context.json` (local, fuera de Git) o agrega `-c bedrock_role_arn=ARN_DEL_ROL` al comando de despliegue anterior. Conserva ese contexto en cada despliegue. El rol debe confiar en los roles de las funciones API y Tarea y permitir `bedrock:InvokeModel` sobre el perfil de Nova Lite y sus modelos de destino. El chat y el análisis usan credenciales temporales. El operador solo necesita el token de la aplicación.

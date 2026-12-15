@@ -125,7 +125,11 @@ class KintsugiStack(Stack):
         machine.grant_start_execution(api_fn)
         machine.grant_task_response(api_fn)
 
+        role = self.node.try_get_context("bedrock_role_arn")
         for fn in (task_fn, api_fn):
+            if role:
+                fn.add_environment("BEDROCK_ROLE_ARN", role)
+                fn.add_to_role_policy(iam.PolicyStatement(actions=["sts:AssumeRole"], resources=[role]))
             table.grant_read_write_data(fn)
             evidence.grant_read_write(fn)
             fn.add_to_role_policy(iam.PolicyStatement(

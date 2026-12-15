@@ -9,6 +9,7 @@ import hmac
 import json
 import logging
 import os
+from datetime import datetime, timezone, timedelta
 from functools import lru_cache
 from typing import Any
 
@@ -32,10 +33,38 @@ from src.shared.config import Config
 logging.getLogger().setLevel(logging.INFO)
 
 
+class _BedrockRole:
+    """Warm Lambda instances can outlive STS credentials."""
+
+    def __init__(self, role, options):
+        self.role = role
+        self.options = options
+        self.client = None
+
+    def converse(self, **kwargs):
+        if self.client is None or self.expires <= datetime.now(timezone.utc) + timedelta(minutes=2):
+            credentials = boto3.client("sts").assume_role(
+                RoleArn=self.role, RoleSessionName="KintsugiNova"
+            )["Credentials"]
+            self.client = boto3.client(
+                "bedrock-runtime", **self.options,
+                aws_access_key_id=credentials["AccessKeyId"],
+                aws_secret_access_key=credentials["SecretAccessKey"],
+                aws_session_token=credentials["SessionToken"],
+            )
+            self.expires = credentials["Expiration"]
+        return self.client.converse(**kwargs)
+
+
+def _bedrock(**options):
+    role = os.environ.get("BEDROCK_ROLE_ARN")
+    return _BedrockRole(role, options) if role else boto3.client("bedrock-runtime", **options)
+
+
 def _llm(config):
     """Bedrock, with the external provider from ``LLM_SECRET_ID`` as fallback."""
-    client = boto3.client(
-        "bedrock-runtime", region_name=config.bedrock_region,
+    client = _bedrock(
+        region_name=config.bedrock_region,
         config=BotoConfig(retries={"max_attempts": 1}),
     )
     secret = os.environ.get("LLM_SECRET_ID")
@@ -93,8 +122,8 @@ def _api_handler() -> ApiHandler:
     a = _adapters()
     # The chat answers inside a 29s request, so both hops are kept short:
     # 4s for Bedrock, 20s for the provider and no wait before a retry.
-    client: Any = boto3.client(
-        "bedrock-runtime", region_name=a["config"].bedrock_region,
+    client: Any = _bedrock(
+        region_name=a["config"].bedrock_region,
         config=BotoConfig(connect_timeout=2, read_timeout=4, retries={"total_max_attempts": 1}),
     )
     secret = os.environ.get("LLM_SECRET_ID")

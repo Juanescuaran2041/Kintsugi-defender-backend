@@ -7,3 +7,5 @@ cdk.out/
 .env
 *.egg-info/
 cdk.out/
+
+/cdk.context.json
