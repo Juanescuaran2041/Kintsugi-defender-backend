@@ -80,3 +80,19 @@ def test_chat_translates_provider_errors(failure):
     with pytest.raises(InfrastructureError) as error:
         BedrockChat(Config.from_env({}), client).respond("{}", "Estado")
     assert error.value.__cause__ is failure
+
+
+@pytest.mark.parametrize("raw,expected", [
+    pytest.param("El estado es **completed**.", "El estado es completed.", id="bold"),
+    pytest.param("El *run* subio.", "El run subio.", id="italic"),
+    pytest.param("__fuerte__ y normal", "fuerte y normal", id="underscores"),
+    pytest.param("## Resumen\n### Detalle", "Resumen\nDetalle", id="headings"),
+    pytest.param("Puntaje {antes}: 23.", "Puntaje {antes}: 23.", id="braces-kept"),
+    pytest.param("2 * 3 * 4 = 24", "2 * 3 * 4 = 24", id="spaced-asterisks-kept"),
+    pytest.param("arn:aws:bedrock:us-*::foundation-model/x",
+                 "arn:aws:bedrock:us-*::foundation-model/x", id="arn-kept"),
+])
+def test_chat_strips_markdown_the_dashboard_cannot_render(raw, expected):
+    client = Mock(spec=["converse"])
+    client.converse.return_value = _reply(raw)
+    assert BedrockChat(Config.from_env({}), client).respond("{}", "Estado") == expected
