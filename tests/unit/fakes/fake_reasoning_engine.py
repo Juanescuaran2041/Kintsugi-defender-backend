@@ -1,8 +1,10 @@
 class FakeReasoningEngine:
-    """Responde según el primer fragmento de `by_prompt` que aparezca en el prompt."""
+    """Answers with the first `by_prompt` fragment found in the prompt."""
 
     def __init__(self, by_prompt: dict[str, str] | None = None, default: str = "", error: Exception | None = None):
-        self.by_prompt, self.default, self.error = by_prompt or {}, default, error
+        self.by_prompt = by_prompt or {}
+        self.default = default
+        self.error = error
         self.calls = []
 
     def invoke(self, system_prompt, user_message, max_tokens):

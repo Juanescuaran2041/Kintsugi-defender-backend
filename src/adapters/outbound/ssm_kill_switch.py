@@ -1,13 +1,13 @@
-"""Adaptador SSM para KillSwitchPort (G2, tarea 2.4).
+"""SSM adapter for KillSwitchPort (G2, task 2.4).
 
-Almacena el estado del kill switch en AWS SSM Parameter Store.
-El parámetro se crea con el nombre configurado en `config.killswitch_param`
-(por defecto `/kintsugi/killswitch`).
+Keeps the kill switch state in AWS SSM Parameter Store. The parameter is created
+under the name configured in `config.killswitch_param` (`/kintsugi/killswitch` by
+default).
 
-- Valor "1": kill switch activado (todos los runs se interrumpen).
-- Valor "0" o parámetro inexistente: kill switch desactivado.
+- Value "1": kill switch on (every run is interrupted).
+- Value "0", or no parameter at all: kill switch off.
 
-D2: Kill switch en SSM.
+D2: kill switch in SSM.
 """
 
 from __future__ import annotations
@@ -23,12 +23,12 @@ from src.shared.config import Config
 
 logger = logging.getLogger(__name__)
 
-VALOR_ACTIVO = "1"
-VALOR_INACTIVO = "0"
+VALUE_ACTIVE = "1"
+VALUE_INACTIVE = "0"
 
 
 class SSMKillSwitch(KillSwitchPort):
-    """Implementación de KillSwitchPort sobre SSM Parameter Store."""
+    """KillSwitchPort implemented on SSM Parameter Store."""
 
     def __init__(self, config: Config, client: Any | None = None) -> None:
         self._config = config
@@ -38,38 +38,38 @@ class SSMKillSwitch(KillSwitchPort):
     # --- KillSwitchPort -------------------------------------------------
 
     def is_active(self) -> bool:
-        """Retorna True si el kill switch está activo en SSM."""
+        """Returns True when the kill switch is on in SSM."""
         try:
             resp = self._client.get_parameter(Name=self._param_name, WithDecryption=False)
-            valor = resp["Parameter"]["Value"]
-            return valor == VALOR_ACTIVO
+            value = resp["Parameter"]["Value"]
+            return value == VALUE_ACTIVE
         except ClientError as exc:
             error_code = exc.response.get("Error", {}).get("Code", "")
             if error_code == "ParameterNotFound":
-                # Parámetro inexistente = kill switch desactivado.
+                # No parameter at all means the kill switch is off.
                 return False
             logger.error(
-                "Error consultando kill switch en SSM: %s",
+                "Failed reading the kill switch from SSM: %s",
                 exc.response.get("Error", {}).get("Message", str(exc)),
             )
             return False
 
     def activate(self) -> None:
-        """Activa el kill switch estableciendo el parámetro en "1"."""
+        """Turns the kill switch on by setting the parameter to "1"."""
         self._client.put_parameter(
             Name=self._param_name,
-            Value=VALOR_ACTIVO,
+            Value=VALUE_ACTIVE,
             Type="String",
             Overwrite=True,
         )
-        logger.info("Kill switch activado en SSM: %s", self._param_name)
+        logger.info("Kill switch turned on in SSM: %s", self._param_name)
 
     def deactivate(self) -> None:
-        """Desactiva el kill switch estableciendo el parámetro en "0"."""
+        """Turns the kill switch off by setting the parameter to "0"."""
         self._client.put_parameter(
             Name=self._param_name,
-            Value=VALOR_INACTIVO,
+            Value=VALUE_INACTIVE,
             Type="String",
             Overwrite=True,
         )
-        logger.info("Kill switch desactivado en SSM: %s", self._param_name)
+        logger.info("Kill switch turned off in SSM: %s", self._param_name)

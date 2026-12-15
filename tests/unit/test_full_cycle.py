@@ -1,7 +1,7 @@
-"""Test de ciclo completo en memoria (G4, tarea 4.3).
+"""In-memory full-cycle test (G4, task 4.3).
 
-Integra api_handler + task_handler con fakes, simulando el flujo Purple Team
-de POST /runs hasta el puntaje, sin tocar AWS real.
+Wires api_handler + task_handler together with fakes, walking the Purple Team
+flow from POST /runs to the score without touching real AWS.
 """
 
 import json
@@ -11,99 +11,100 @@ import pytest
 
 from src.adapters.inbound.api_handler import ApiHandler
 from src.adapters.inbound.task_handler import TaskHandler
-from src.domain.entities.decision import DecisionAtacanteOrigen
-from src.domain.entities.recomendacion import (
-    AccionRemediacion,
-    EstadoRecomendacion,
-    NivelRiesgo,
-    Recomendacion,
-    TipoRecomendacion,
+from src.domain.entities.decision import AttackerDecisionSource
+from src.domain.entities.recommendation import (
+    RemediationAction,
+    RecommendationStatus,
+    RiskLevel,
+    Recommendation,
+    RecommendationType,
 )
 from src.domain.entities.run import Run, RunMode, RunStatus
-from src.domain.entities.tecnica_ataque import Fase, TecnicaID
+from src.domain.entities.attack_technique import Phase, TechniqueID
 from src.shared.config import Config
+from tests.unit.fakes.fake_chat_engine import FakeChatEngine
 from tests.unit.fakes.fake_run_repository import FakeRunRepository
 
 
 class _FakeKillSwitch:
     def __init__(self) -> None:
-        self.activo = False
-        self.desactivado = False
+        self.active = False
+        self.deactivated = False
 
     def is_active(self) -> bool:
-        return self.activo
+        return self.active
 
     def activate(self) -> None:
-        self.activo = True
+        self.active = True
 
     def deactivate(self) -> None:
-        self.desactivado = True
-        self.activo = False
+        self.deactivated = True
+        self.active = False
 
 
 class _FakeReasoning:
-    """Retorna recomendación válida para generar_recomendacion; falla para el resto."""
+    """Returns a valid recommendation for generate_recommendation; fails for everything else."""
 
     def __init__(self) -> None:
-        self.llamadas = 0
+        self.calls = 0
 
     def invoke(self, system_prompt: str, user_message: str, max_tokens: int) -> str:
-        self.llamadas += 1
-        if "analista de seguridad" in system_prompt:
+        self.calls += 1
+        if "security analyst" in system_prompt:
             return json.dumps(
                 {
-                    "recomendaciones": [
+                    "recommendations": [
                         {
-                            "tipo": "politica_iam",
-                            "descripcion": "Revocar access key filtrada",
-                            "justificacion": "T1530 leyo objeto senuelo",
-                            "evidencia_event_ids": ["evt-1"],
-                            "cambio_concreto": "{}",
-                            "nivel_riesgo": "alto",
-                            "accion": "revocar_clave_filtrada",
+                            "type": "politica_iam",
+                            "description": "Revoke the leaked access key",
+                            "justification": "T1530 read the decoy object",
+                            "evidence_event_ids": ["evt-1"],
+                            "concrete_change": "{}",
+                            "risk_level": "alto",
+                            "action": "revocar_clave_filtrada",
                         }
                     ]
                 }
             )
-        # ejecutar_ataque e investigar_incidente: LLM caído → fallback.
-        raise RuntimeError("Bedrock caído")
+        # execute_attack and investigate_incident: LLM down -> fallback.
+        raise RuntimeError("Bedrock down")
 
 
 class _FakeAttackTools:
-    def target_arn(self, tecnica_id: TecnicaID) -> str:
-        return f"arn:aws:{tecnica_id.value}"
+    def target_arn(self, technique_id: TechniqueID) -> str:
+        return f"arn:aws:{technique_id.value}"
 
     def validate_target_arn(self, arn: str) -> bool:
         return True
 
-    def execute(self, tecnica_id: TecnicaID):
-        from src.domain.ports.attack_tools_port import ResultadoTecnica
-        from src.domain.entities.tecnica_ataque import TecnicaStatus
+    def execute(self, technique_id: TechniqueID):
+        from src.domain.ports.attack_tools_port import TechniqueResult
+        from src.domain.entities.attack_technique import TechniqueStatus
 
-        return ResultadoTecnica(
-            TecnicaStatus.SUCCESS,
-            recursos=[self.target_arn(tecnica_id)],
+        return TechniqueResult(
+            TechniqueStatus.SUCCESS,
+            resources=[self.target_arn(technique_id)],
         )
 
 
 class _FakeLogQuery:
     def query_cloudtrail(self, run_id, start_time, end_time, timeout_seconds):
-        from src.domain.ports.log_query_port import ResultadoConsulta
+        from src.domain.ports.log_query_port import QueryResult
 
-        return ResultadoConsulta([], timeout_expirado=False)
+        return QueryResult([], timeout_expired=False)
 
     def query_replay_dataset(self, s3_path: str):
-        from src.domain.ports.log_query_port import ResultadoConsulta
+        from src.domain.ports.log_query_port import QueryResult
 
-        return ResultadoConsulta([], timeout_expirado=False)
+        return QueryResult([], timeout_expired=False)
 
 
 class _FakeRemediation:
     def __init__(self) -> None:
-        self.aplicadas = []
+        self.applied = []
 
-    def apply(self, accion, run_id: str) -> None:
-        self.aplicadas.append((accion.value, run_id))
+    def apply(self, action, run_id: str) -> None:
+        self.applied.append((action.value, run_id))
 
     def reset(self) -> None:
         pass
@@ -111,12 +112,12 @@ class _FakeRemediation:
 
 class _FakeEvidenceStore:
     def __init__(self) -> None:
-        self.sellado = None
+        self.sealed = None
 
     def seal_evidence(self, run_id: str, content: bytes, filename: str):
         import hashlib
 
-        self.sellado = (run_id, filename, content)
+        self.sealed = (run_id, filename, content)
         return f"evidence/{run_id}/{filename}", hashlib.sha256(content).hexdigest()
 
     def get_evidence_bytes(self, s3_key: str) -> bytes:
@@ -136,14 +137,14 @@ def _start_execution_calls():
     return start_execution, calls
 
 
-def _validate_token(token_valido="token-operador"):
+def _validate_token(valid_token="operator-token"):
     def validate(token):
-        return token == token_valido
+        return token == valid_token
 
     return validate
 
 
-def _event(method, path, body=None, token="token-operador", path_params=None):
+def _event(method, path, body=None, token="operator-token", path_params=None):
     headers = {}
     if token is not None:
         headers["Authorization"] = f"Bearer {token}"
@@ -156,7 +157,7 @@ def _event(method, path, body=None, token="token-operador", path_params=None):
     }
 
 
-def test_ciclo_completo_desde_post_runs_hasta_puntaje():
+def test_full_cycle_from_post_runs_to_score():
     repo = FakeRunRepository()
     kill_switch = _FakeKillSwitch()
     reasoning = _FakeReasoning()
@@ -174,15 +175,16 @@ def test_ciclo_completo_desde_post_runs_hasta_puntaje():
         }
     )
 
+    chat = FakeChatEngine(response="The score went up and no recommendation is pending.")
     api = ApiHandler(
         repo, kill_switch, evidence_store, start_execution, validate_token,
-        reasoning, log_query, remediation,
+        reasoning, log_query, remediation, chat_engine=chat,
     )
     task = TaskHandler(
         repo, kill_switch, config, reasoning, attack_tools, log_query, remediation, evidence_store
     )
 
-    # 1. POST /runs → crea el run e inicia Step Functions (202)
+    # 1. POST /runs -> creates the run and starts Step Functions (202)
     resp = api.lambda_handler(_event("POST", "/runs", {"mode": "live"}), None)
     assert resp["statusCode"] == 202
     body = json.loads(resp["body"])
@@ -190,22 +192,22 @@ def test_ciclo_completo_desde_post_runs_hasta_puntaje():
     assert body["status"] == "pending"
     assert len(start_calls) == 1
 
-    # 2. task init_run → reinicia kill switch, genera token
+    # 2. task init_run -> resets the kill switch, generates the token
     resp = task.lambda_handler(
         {"action": "init_run", "run_id": run_id, "mode": "live"}, None
     )
     assert resp["statusCode"] == 200
-    assert kill_switch.desactivado is True
+    assert kill_switch.deactivated is True
 
-    # 3. task execute_attack (initial) → fallback ejecuta técnicas
+    # 3. task execute_attack (initial) -> the fallback runs the techniques
     resp = task.lambda_handler(
-        {"action": "execute_attack", "run_id": run_id, "fase": "initial"}, None
+        {"action": "execute_attack", "run_id": run_id, "phase": "initial"}, None
     )
     assert resp["statusCode"] == 200
-    tecnicas_initial = repo.list_tecnicas(run_id, Fase.INITIAL)
-    assert len(tecnicas_initial) == 5
+    initial_techniques = repo.list_techniques(run_id, Phase.INITIAL)
+    assert len(initial_techniques) == 5
 
-    # 4. task investigate → fallback (LLM caído), no cadena
+    # 4. task investigate -> fallback (LLM down), no chaining
     resp = task.lambda_handler(
         {
             "action": "investigate",
@@ -218,14 +220,14 @@ def test_ciclo_completo_desde_post_runs_hasta_puntaje():
     )
     assert resp["statusCode"] == 200
 
-    # 5. task recommend → LLM retorna 1 recomendación válida
+    # 5. task recommend -> the LLM returns 1 valid recommendation
     resp = task.lambda_handler({"action": "recommend", "run_id": run_id}, None)
     assert resp["statusCode"] == 200
-    recoms = repo.list_recomendaciones(run_id)
+    recoms = repo.list_recommendations(run_id)
     assert len(recoms) == 1
     rec_id = recoms[0].rec_id
 
-    # 6. api_handler POST /approve → aprueba la recomendación
+    # 6. api_handler POST /approve -> approves the recommendation
     resp = api.lambda_handler(
         _event(
             "POST",
@@ -237,21 +239,21 @@ def test_ciclo_completo_desde_post_runs_hasta_puntaje():
     )
     assert resp["statusCode"] == 200
 
-    # 7. task apply → aplica la recomendación aprobada
+    # 7. task apply -> applies the approved recommendation
     resp = task.lambda_handler({"action": "apply", "run_id": run_id}, None)
     assert resp["statusCode"] == 200
-    assert len(remediation.aplicadas) == 1
-    assert remediation.aplicadas[0][0] == "revocar_clave_filtrada"
+    assert len(remediation.applied) == 1
+    assert remediation.applied[0][0] == "revocar_clave_filtrada"
 
-    # 8. task reattack → ejecuta técnicas en fase reattack
+    # 8. task reattack -> runs the techniques in the reattack phase
     resp = task.lambda_handler(
-        {"action": "reattack", "run_id": run_id, "fase": "reattack"}, None
+        {"action": "reattack", "run_id": run_id, "phase": "reattack"}, None
     )
     assert resp["statusCode"] == 200
-    tecnicas_reattack = repo.list_tecnicas(run_id, Fase.REATTACK)
-    assert len(tecnicas_reattack) == 5
+    reattack_techniques = repo.list_techniques(run_id, Phase.REATTACK)
+    assert len(reattack_techniques) == 5
 
-    # 9. task score → calcula puntaje antes/despues
+    # 9. task score -> computes the score before/after
     resp = task.lambda_handler({"action": "score", "run_id": run_id}, None)
     assert resp["statusCode"] == 200
     score_body = json.loads(resp["body"])
@@ -259,12 +261,12 @@ def test_ciclo_completo_desde_post_runs_hasta_puntaje():
     assert score_body["score_after"] is not None
     assert score_body["delta"] is not None
 
-    # 10. task seal → sella evidencia
+    # 10. task seal -> seals the evidence
     resp = task.lambda_handler({"action": "seal", "run_id": run_id}, None)
     assert resp["statusCode"] == 200
-    assert evidence_store.sellado is not None
+    assert evidence_store.sealed is not None
 
-    # 11. api_handler GET /status → estado final con tecnicas y decisiones
+    # 11. api_handler GET /status -> final state with techniques and decisions
     resp = api.lambda_handler(_event("GET", f"/runs/{run_id}/status"), None)
     assert resp["statusCode"] == 200
     status_body = json.loads(resp["body"])
@@ -272,15 +274,34 @@ def test_ciclo_completo_desde_post_runs_hasta_puntaje():
     assert status_body["status"] == "completed"
     assert len(status_body["tecnicas"]) == 5
 
-    # 12. api_handler GET /score → puntaje
+    # 12. api_handler GET /score -> the score
     resp = api.lambda_handler(_event("GET", f"/runs/{run_id}/score"), None)
     assert resp["statusCode"] == 200
     score_body2 = json.loads(resp["body"])
     assert score_body2["score_before"] is not None
     assert score_body2["score_after"] is not None
 
-    # Verificar que el reasoning se usó para recommend (1 llamada).
-    assert reasoning.llamadas >= 1
+    # 13. api_handler POST /chat -> the assistant answers from the sealed run
+    resp = api.lambda_handler(_event("POST", f"/runs/{run_id}/chat", {
+        "message": "What changed in this run?",
+        "history": [
+            {"role": "user", "content": "Did it finish?"},
+            {"role": "assistant", "content": "Yes, completed."},
+        ],
+    }), None)
+    assert resp["statusCode"] == 200
+    assert json.loads(resp["body"])["answer"] == chat.response
+    chat_context, chat_question, chat_history = chat.calls[0]
+    assert chat_question == "What changed in this run?"
+    assert chat_history == (("Did it finish?", "Yes, completed."),)
+    # The context is built from the run, never from what the client sent.
+    context = json.loads(chat_context)
+    assert context["status"] == "completed"
+    assert context["findings"]["total"] == len(repo.list_findings(run_id))
+    assert context["score_before"] is not None and context["score_after"] is not None
+
+    # Check that the reasoning engine was used for recommend (1 call).
+    assert reasoning.calls >= 1
 
 
 if __name__ == "__main__":

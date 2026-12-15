@@ -1,4 +1,4 @@
-"""Variables de entorno (D1, D14) y claves de DynamoDB compartidas por adaptadores y CDK."""
+"""Environment variables (D1, D14) and DynamoDB keys shared by the adapters and the CDK stack."""
 
 import json
 import os
@@ -70,21 +70,21 @@ class Config:
         )
 
 
-# Todas las tablas usan las claves "PK" y "SK".
+# Every table uses the "PK" and "SK" keys.
 def pk(run_id: str) -> str:
     return f"RUN#{run_id}"
 
 
-SK_METADATA = "METADATA"  # tabla runs
-SK_EVIDENCE = "EVIDENCIA"  # tabla runs
+SK_METADATA = "METADATA"  # runs table
+SK_EVIDENCE = "EVIDENCE"  # runs table
 
 
-def sk_technique(fase: str, tecnica_id: str) -> str:  # tabla runs
-    return f"TECNICA#{fase}#{tecnica_id}"
+def sk_technique(phase: str, technique_id: str) -> str:  # runs table
+    return f"TECHNIQUE#{phase}#{technique_id}"
 
 
-def sk_finding(hallazgo_id: str) -> str:
-    return f"FINDING#{hallazgo_id}"
+def sk_finding(finding_id: str) -> str:
+    return f"FINDING#{finding_id}"
 
 
 def sk_recommendation(rec_id: str) -> str:
@@ -95,5 +95,5 @@ def sk_custody(timestamp_iso: str, unique_id: str) -> str:
     return f"CUSTODY#{timestamp_iso}#{unique_id}"
 
 
-def sk_decision(fase: str, paso: int) -> str:  # tabla runs
-    return f"DECISION#{fase}#{paso:03d}"
+def sk_decision(phase: str, step: int) -> str:  # runs table
+    return f"DECISION#{phase}#{step:03d}"

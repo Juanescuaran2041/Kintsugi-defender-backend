@@ -1,4 +1,4 @@
-"""Excepciones de dominio."""
+"""Domain exceptions."""
 
 
 class KintsugiError(Exception): ...
@@ -25,11 +25,14 @@ class RunNotFoundError(KintsugiError): ...
 class RecommendationAlreadyDecidedError(KintsugiError): ...
 
 
+class RecommendationNotFoundError(KintsugiError): ...
+
+
 class UnapprovedRecommendationError(KintsugiError): ...
 
 
 class InfrastructureError(KintsugiError):
-    """Fallo de un servicio externo, ya traducido por el adaptador."""
+    """An external service failed; already translated by the adapter."""
 
 
 class ValidationError(KintsugiError):

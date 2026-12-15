@@ -1,4 +1,4 @@
-"""Tests para BedrockReasoning (G2, tarea 2.6) con cliente de bedrock-runtime simulado."""
+"""Tests for BedrockReasoning (G2, task 2.6) with a fake bedrock-runtime client."""
 
 from unittest.mock import MagicMock
 
@@ -21,57 +21,57 @@ def _make_config(**overrides: str) -> Config:
     return Config.from_env(env)
 
 
-def _cliente(respuesta: dict | None = None, error: ClientError | None = None):
-    cliente = MagicMock()
+def _client(response: dict | None = None, error: ClientError | None = None):
+    client = MagicMock()
     if error is not None:
-        cliente.converse.side_effect = error
+        client.converse.side_effect = error
     else:
-        cliente.converse.return_value = respuesta or {
-            "output": {"message": {"content": [{"text": "respuesta del modelo"}]}},
+        client.converse.return_value = response or {
+            "output": {"message": {"content": [{"text": "model reply"}]}},
             "stopReason": "end_turn",
         }
-    return cliente
+    return client
 
 
-def _make(respuesta: dict | None = None, error: ClientError | None = None, **env) -> BedrockReasoning:
-    return BedrockReasoning(_make_config(**env), client=_cliente(respuesta, error))
+def _make(response: dict | None = None, error: ClientError | None = None, **env) -> BedrockReasoning:
+    return BedrockReasoning(_make_config(**env), client=_client(response, error))
 
 
-def test_invoke_devuelve_texto_y_envia_parametros():
-    """converse recibe modelId, system, messages, inferenceConfig con max_tokens."""
+def test_invoke_returns_text_and_sends_parameters():
+    """converse receives modelId, system, messages and inferenceConfig with max_tokens."""
     query = _make()
 
-    texto = query.invoke("system", "usuario", 512)
+    text = query.invoke("system", "user message", 512)
 
-    assert texto == "respuesta del modelo"
+    assert text == "model reply"
     kwargs = query._client.converse.call_args.kwargs
     assert kwargs["modelId"] == "us.anthropic.claude-haiku-4-5-20251001-v1:0"
     assert kwargs["system"] == [{"text": "system"}]
-    assert kwargs["messages"] == [{"role": "user", "content": [{"text": "usuario"}]}]
+    assert kwargs["messages"] == [{"role": "user", "content": [{"text": "user message"}]}]
     assert kwargs["inferenceConfig"] == {"maxTokens": 512}
 
 
-def test_invoke_respetar_maximo_configurado():
-    """max_tokens por encima del límite lanza TokenLimitExceededError."""
+def test_invoke_honours_configured_maximum():
+    """max_tokens above the limit raises TokenLimitExceededError."""
     query = _make()
 
-    with pytest.raises(TokenLimitExceededError, match="excede el límite"):
-        query.invoke("system", "usuario", 5000)
+    with pytest.raises(TokenLimitExceededError, match="exceeds the limit"):
+        query.invoke("system", "user message", 5000)
 
 
-def test_invoke_max_tokens_cero_lanza():
+def test_invoke_max_tokens_zero_raises():
     """max_tokens igual a cero lanza TokenLimitExceededError."""
     query = _make()
 
     with pytest.raises(TokenLimitExceededError):
-        query.invoke("system", "usuario", 0)
+        query.invoke("system", "user message", 0)
 
 
-def test_guardrail_config_se_incluye_para_limite_no_vacio():
-    """Cuando hay GUARDRAIL_ID se envía guardrailConfig."""
+def test_guardrail_config_included_when_set():
+    """With GUARDRAIL_ID set, guardrailConfig is sent."""
     query = _make(GUARDRAIL_ID="gr-abc123")
 
-    query.invoke("system", "usuario", 512)
+    query.invoke("system", "user message", 512)
 
     kwargs = query._client.converse.call_args.kwargs
     assert kwargs["guardrailConfig"] == {
@@ -81,44 +81,44 @@ def test_guardrail_config_se_incluye_para_limite_no_vacio():
     }
 
 
-def test_guardrail_config_ausente_por_defecto():
-    """Sin GUARDRAIL_ID no hay guardrailConfig."""
+def test_guardrail_config_absent_by_default():
+    """Without GUARDRAIL_ID there is no guardrailConfig."""
     query = _make()
 
-    query.invoke("system", "usuario", 512)
+    query.invoke("system", "user message", 512)
 
     assert "guardrailConfig" not in query._client.converse.call_args.kwargs
 
 
-def test_limite_alcanzo_devuelve_contenido_parcial():
-    """stopReason max_tokens devuelve el texto acumulado sin lanzar."""
-    query = _make(respuesta={
-        "output": {"message": {"content": [{"text": "respuesta cortada"}]}},
+def test_hitting_the_limit_returns_partial_content():
+    """stopReason max_tokens returns the gathered text without raising."""
+    query = _make(response={
+        "output": {"message": {"content": [{"text": "truncated answer"}]}},
         "stopReason": "max_tokens",
     })
 
-    texto = query.invoke("system", "usuario", 512)
+    text = query.invoke("system", "user message", 512)
 
-    assert texto == "respuesta cortada"
-
-
-def test_sin_contenido_devuelve_cadena_vacia():
-    """Respuesta sin bloques de contenido devuelve texto vacío."""
-    query = _make(respuesta={"output": {"message": {}}, "stopReason": "end_turn"})
-
-    assert query.invoke("system", "usuario", 512) == ""
+    assert text == "truncated answer"
 
 
-def test_error_bedrock_lanza_infraestructura():
-    """ClientError de Bedrock se traduce en InfrastructureError."""
+def test_no_content_returns_empty_string():
+    """A reply with no content blocks returns an empty string."""
+    query = _make(response={"output": {"message": {}}, "stopReason": "end_turn"})
+
+    assert query.invoke("system", "user message", 512) == ""
+
+
+def test_bedrock_error_raises_infrastructure():
+    """A Bedrock ClientError becomes an InfrastructureError."""
     error = ClientError(
-        {"Error": {"Code": "AccessDeniedException", "Message": "no autorizado"}},
+        {"Error": {"Code": "AccessDeniedException", "Message": "not authorized"}},
         "Converse",
     )
     query = _make(error=error)
 
     with pytest.raises(InfrastructureError, match="AccessDeniedException"):
-        query.invoke("system", "usuario", 512)
+        query.invoke("system", "user message", 512)
 
 
 if __name__ == "__main__":

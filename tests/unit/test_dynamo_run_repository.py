@@ -1,4 +1,4 @@
-"""Tests para DynamoRunRepository (G2, tarea 2.1) usando mock de boto3."""
+"""Tests for DynamoRunRepository (G2, task 2.1) with a boto3 mock."""
 
 from datetime import datetime, timezone
 from decimal import Decimal
@@ -8,22 +8,22 @@ from unittest.mock import MagicMock, patch
 import pytest
 
 from src.adapters.outbound.dynamo_run_repository import DynamoRunRepository
-from src.domain.entities.decision import DecisionAtacante, DecisionAtacanteOrigen
-from src.domain.entities.evidencia import AccionCustodia, Evidencia
-from src.domain.entities.hallazgo import Hallazgo
-from src.domain.entities.recomendacion import (
-    AccionRemediacion,
-    EstadoRecomendacion,
-    NivelRiesgo,
-    Recomendacion,
-    TipoRecomendacion,
+from src.domain.entities.decision import AttackerDecision, AttackerDecisionSource
+from src.domain.entities.evidence import CustodyAction, Evidence
+from src.domain.entities.finding import Finding
+from src.domain.entities.recommendation import (
+    RemediationAction,
+    RecommendationStatus,
+    RiskLevel,
+    Recommendation,
+    RecommendationType,
 )
 from src.domain.entities.run import Run, RunMode, RunStatus
-from src.domain.entities.tecnica_ataque import (
-    Fase,
-    TecnicaAtaque,
-    TecnicaID,
-    TecnicaStatus,
+from src.domain.entities.attack_technique import (
+    Phase,
+    AttackTechnique,
+    TechniqueID,
+    TechniqueStatus,
 )
 from src.shared.config import Config
 
@@ -41,7 +41,7 @@ def _response_items(items: list[dict[str, Any]]) -> dict[str, Any]:
 
 
 def test_save_run_and_get_run():
-    """Guarda y recupera un run correctamente."""
+    """Saves and reads a run back correctly."""
     mock_client = MagicMock()
     repo = _make_repo(mock_client)
 
@@ -53,7 +53,7 @@ def test_save_run_and_get_run():
     )
     repo.save_run(run)
 
-    # Verificar que se llamó a put_item con la estructura correcta
+    # Check that put_item was called with the right structure
     call_args = mock_client.put_item.call_args
     assert call_args is not None
     assert call_args.kwargs["TableName"] == "KintsugiRunsTest"
@@ -63,7 +63,7 @@ def test_save_run_and_get_run():
     assert item["status"]["S"] == "pending"
     assert item["mode"]["S"] == "replay"
 
-    # Simular respuesta de get_item
+    # Fake the get_item reply
     from src.adapters.outbound.dynamo_run_repository import _entity_to_item
 
     item = _entity_to_item(run)
@@ -77,17 +77,17 @@ def test_save_run_and_get_run():
 
 
 def test_get_run_not_found():
-    """get_run de un run inexistente retorna None."""
+    """get_run on a missing run returns None."""
     mock_client = MagicMock()
     mock_client.get_item.return_value = {}
     repo = _make_repo(mock_client)
 
-    result = repo.get_run("no-existe")
+    result = repo.get_run("does-not-exist")
     assert result is None
 
 
 def test_update_run_status():
-    """Actualiza el estado de un run."""
+    """Updates the status of a run."""
     mock_client = MagicMock()
     repo = _make_repo(mock_client)
 
@@ -101,7 +101,7 @@ def test_update_run_status():
 
 
 def test_update_scores():
-    """Actualiza los puntajes de un run."""
+    """Updates the scores of a run."""
     mock_client = MagicMock()
     repo = _make_repo(mock_client)
 
@@ -112,105 +112,105 @@ def test_update_scores():
     assert call_args.kwargs["ExpressionAttributeValues"][":a"]["N"] == "44"
 
 
-def test_save_and_list_tecnicas():
-    """Guarda y lista técnicas de una fase."""
+def test_save_and_list_techniques():
+    """Saves and lists the techniques of a phase."""
     mock_client = MagicMock()
     repo = _make_repo(mock_client)
 
-    tecnica = TecnicaAtaque(
-        tecnica_id=TecnicaID.T1078_004,
-        nombre="Clave IAM filtrada",
-        descripcion="Usar clave filtrada",
-        status=TecnicaStatus.SUCCESS,
-        fase=Fase.INITIAL,
-        recursos=["arn:aws:iam::123456789012:user/decoy"],
+    technique = AttackTechnique(
+        technique_id=TechniqueID.T1078_004,
+        name="Leaked IAM key",
+        description="Use the leaked key",
+        status=TechniqueStatus.SUCCESS,
+        phase=Phase.INITIAL,
+        resources=["arn:aws:iam::123456789012:user/decoy"],
     )
-    repo.save_tecnica("r1", tecnica)
+    repo.save_technique("r1", technique)
 
     call_args = mock_client.put_item.call_args
     item = call_args.kwargs["Item"]
     assert item["PK"]["S"] == "RUN#r1"
-    assert item["SK"]["S"] == "TECNICA#initial#T1078.004"
+    assert item["SK"]["S"] == "TECHNIQUE#initial#T1078.004"
 
-    # Simular respuesta de query
+    # Fake the query reply
     mock_client.query.return_value = _response_items([item])
-    tecnicas = repo.list_tecnicas("r1", Fase.INITIAL)
-    assert len(tecnicas) == 1
-    assert tecnicas[0].tecnica_id == TecnicaID.T1078_004
-    assert tecnicas[0].status == TecnicaStatus.SUCCESS
+    techniques = repo.list_techniques("r1", Phase.INITIAL)
+    assert len(techniques) == 1
+    assert techniques[0].technique_id == TechniqueID.T1078_004
+    assert techniques[0].status == TechniqueStatus.SUCCESS
 
 
-def test_save_and_list_hallazgos():
-    """Guarda y lista hallazgos."""
+def test_save_and_list_findings():
+    """Saves and lists findings."""
     mock_client = MagicMock()
     repo = _make_repo(mock_client)
 
-    hallazgo = Hallazgo(
-        hallazgo_id="hal-1",
+    finding = Finding(
+        finding_id="hal-1",
         run_id="r1",
         event_id="evt-1",
         timestamp=datetime.now(timezone.utc),
         event_name="GetCallerIdentity",
         source_ip="203.0.113.42",
         user_agent="aws-sdk-python",
-        tecnica_mitre="T1078.004",
-        descripcion="Clave filtrada usada",
+        mitre_technique="T1078.004",
+        description="Leaked key used",
     )
-    repo.save_hallazgo(hallazgo)
+    repo.save_finding(finding)
 
     call_args = mock_client.put_item.call_args
     item = call_args.kwargs["Item"]
     assert item["SK"]["S"] == "FINDING#hal-1"
 
     mock_client.query.return_value = _response_items([item])
-    hallazgos = repo.list_hallazgos("r1")
-    assert len(hallazgos) == 1
-    assert hallazgos[0].event_id == "evt-1"
+    findings = repo.list_findings("r1")
+    assert len(findings) == 1
+    assert findings[0].event_id == "evt-1"
 
 
-def test_save_and_list_recomendaciones():
-    """Guarda y lista recomendaciones."""
+def test_save_and_list_recommendations():
+    """Saves and lists recommendations."""
     mock_client = MagicMock()
     repo = _make_repo(mock_client)
 
-    rec = Recomendacion(
+    rec = Recommendation(
         rec_id="rec-1",
         run_id="r1",
-        tipo=TipoRecomendacion.POLITICA_IAM,
-        descripcion="Denegar lectura",
-        justificacion="Clave filtrada",
-        evidencia_event_ids=["evt-1"],
-        cambio_concreto='{"Effect": "Deny"}',
-        nivel_riesgo=NivelRiesgo.CRITICO,
-        accion=AccionRemediacion.DENEGAR_LECTURA_SENUELO,
+        type=RecommendationType.IAM_POLICY,
+        description="Denegar lectura",
+        justification="Leaked key",
+        evidence_event_ids=["evt-1"],
+        concrete_change='{"Effect": "Deny"}',
+        risk_level=RiskLevel.CRITICAL,
+        action=RemediationAction.DENY_DECOY_READ,
     )
-    repo.save_recomendacion(rec)
+    repo.save_recommendation(rec)
 
     call_args = mock_client.put_item.call_args
     item = call_args.kwargs["Item"]
     assert item["SK"]["S"] == "REC#rec-1"
 
     mock_client.query.return_value = _response_items([item])
-    recs = repo.list_recomendaciones("r1")
+    recs = repo.list_recommendations("r1")
     assert len(recs) == 1
-    assert recs[0].accion == AccionRemediacion.DENEGAR_LECTURA_SENUELO
+    assert recs[0].action == RemediationAction.DENY_DECOY_READ
 
 
-def test_get_recomendacion():
-    """Obtiene una recomendación específica."""
+def test_get_recommendation():
+    """Reads one specific recommendation."""
     mock_client = MagicMock()
     repo = _make_repo(mock_client)
 
-    rec = Recomendacion(
+    rec = Recommendation(
         rec_id="rec-1",
         run_id="r1",
-        tipo=TipoRecomendacion.ALARMA,
-        descripcion="Alarma",
-        justificacion="Test",
-        evidencia_event_ids=["evt-1"],
-        cambio_concreto="{}",
-        nivel_riesgo=NivelRiesgo.MEDIO,
-        accion=AccionRemediacion.ALARMA_ESCALADA,
+        type=RecommendationType.ALARM,
+        description="Alarma",
+        justification="Test",
+        evidence_event_ids=["evt-1"],
+        concrete_change="{}",
+        risk_level=RiskLevel.MEDIUM,
+        action=RemediationAction.ALARM_ESCALATION,
     )
     mock_client.get_item.return_value = {
         "Item": {
@@ -221,62 +221,62 @@ def test_get_recomendacion():
                 for k, v in {
                     "rec_id": rec.rec_id,
                     "run_id": rec.run_id,
-                    "tipo": rec.tipo.value,
-                    "descripcion": rec.descripcion,
-                    "justificacion": rec.justificacion,
-                    "evidencia_event_ids": rec.evidencia_event_ids,
-                    "cambio_concreto": rec.cambio_concreto,
-                    "nivel_riesgo": rec.nivel_riesgo.value,
-                    "accion": rec.accion.value,
-                    "estado": rec.estado.value,
-                    "hallazgo_ids": rec.hallazgo_ids,
-                    "operador_id": rec.operador_id,
+                    "type": rec.type.value,
+                    "description": rec.description,
+                    "justification": rec.justification,
+                    "evidence_event_ids": rec.evidence_event_ids,
+                    "concrete_change": rec.concrete_change,
+                    "risk_level": rec.risk_level.value,
+                    "action": rec.action.value,
+                    "status": rec.status.value,
+                    "finding_ids": rec.finding_ids,
+                    "operator_id": rec.operator_id,
                     "decision_timestamp": rec.decision_timestamp,
-                    "motivo_rechazo": rec.motivo_rechazo,
+                    "rejection_reason": rec.rejection_reason,
                 }.items()
                 if v is not None
             },
         }
     }
 
-    retrieved = repo.get_recomendacion("r1", "rec-1")
+    retrieved = repo.get_recommendation("r1", "rec-1")
     assert retrieved is not None
     assert retrieved.rec_id == "rec-1"
 
 
-def test_save_and_get_evidencia():
-    """Guarda y obtiene evidencia."""
+def test_save_and_get_evidence():
+    """Saves and reads evidence back."""
     mock_client = MagicMock()
     repo = _make_repo(mock_client)
 
-    evidencia = Evidencia(
-        evidencia_id="ev-1",
+    evidence = Evidence(
+        evidence_id="ev-1",
         run_id="r1",
-        s3_key="r1/evidencia-ev-1.json",
+        s3_key="r1/evidence-ev-1.json",
         sha256="abc123",
         sealed_at=datetime.now(timezone.utc),
-        archivos=["hallazgos.json"],
-        manifiesto_key="r1/manifest.json",
+        files=["findings.json"],
+        manifest_key="r1/manifest.json",
     )
-    repo.save_evidencia(evidencia)
+    repo.save_evidence(evidence)
 
     call_args = mock_client.put_item.call_args
     item = call_args.kwargs["Item"]
-    assert item["SK"]["S"] == "EVIDENCIA"
+    assert item["SK"]["S"] == "EVIDENCE"
 
     mock_client.get_item.return_value = {"Item": call_args.kwargs["Item"]}
-    retrieved = repo.get_evidencia("r1")
+    retrieved = repo.get_evidence("r1")
     assert retrieved is not None
-    assert retrieved.evidencia_id == "ev-1"
+    assert retrieved.evidence_id == "ev-1"
 
 
 def test_append_custody_entry_uses_condition_expression():
-    """append_custody_entry usa attribute_not_exists(SK) para ser append-only."""
+    """append_custody_entry uses attribute_not_exists(SK) to stay append-only."""
     mock_client = MagicMock()
     repo = _make_repo(mock_client)
 
     repo.append_custody_entry(
-        "r1", "operador-1", AccionCustodia.APPROVED, {"rec_id": "rec-1"}
+        "r1", "operator-1", CustodyAction.APPROVED, {"rec_id": "rec-1"}
     )
 
     call_args = mock_client.put_item.call_args
@@ -286,16 +286,16 @@ def test_append_custody_entry_uses_condition_expression():
 
 
 def test_list_custody():
-    """Lista entradas de custodia."""
+    """Lists the custody entries."""
     mock_client = MagicMock()
     repo = _make_repo(mock_client)
 
     now = datetime.now(timezone.utc)
     item = {
         "PK": {"S": "RUN#r1"},
-        "SK": {"S": f"CUSTODY#{now.isoformat()}#operador-1"},
+        "SK": {"S": f"CUSTODY#{now.isoformat()}#operator-1"},
         "run_id": {"S": "r1"},
-        "actor": {"S": "operador-1"},
+        "actor": {"S": "operator-1"},
         "action": {"S": "APPROVED"},
         "timestamp": {"S": now.isoformat()},
         "detail": {"M": {"rec_id": {"S": "rec-1"}}},
@@ -304,24 +304,24 @@ def test_list_custody():
 
     entries = repo.list_custody("r1")
     assert len(entries) == 1
-    assert entries[0].actor == "operador-1"
-    assert entries[0].action == AccionCustodia.APPROVED
+    assert entries[0].actor == "operator-1"
+    assert entries[0].action == CustodyAction.APPROVED
 
 
-def test_save_and_list_decisiones():
-    """Guarda y lista decisiones del atacante por fase."""
+def test_save_and_list_decisions():
+    """Saves and lists the attacker decisions by phase."""
     mock_client = MagicMock()
     repo = _make_repo(mock_client)
 
-    decision = DecisionAtacante(
-        paso=1,
-        fase="initial",
-        observacion="Vio clave filtrada",
-        razonamiento="La clave está activa",
-        tecnica_propuesta="T1078.004",
-        aceptada=True,
-        origen=DecisionAtacanteOrigen.LLM,
-        resultado="success",
+    decision = AttackerDecision(
+        step=1,
+        phase="initial",
+        observation="Spotted the leaked key",
+        reasoning="The key is active",
+        proposed_technique="T1078.004",
+        accepted=True,
+        source=AttackerDecisionSource.LLM,
+        result="success",
     )
     repo.save_decision("r1", decision)
 
@@ -330,14 +330,14 @@ def test_save_and_list_decisiones():
     assert item["SK"]["S"] == "DECISION#initial#001"
 
     mock_client.query.return_value = _response_items([item])
-    decisiones = repo.list_decisiones("r1", "initial")
-    assert len(decisiones) == 1
-    assert decisiones[0].tecnica_propuesta == "T1078.004"
-    assert decisiones[0].aceptada is True
+    decisions = repo.list_decisions("r1", "initial")
+    assert len(decisions) == 1
+    assert decisions[0].proposed_technique == "T1078.004"
+    assert decisions[0].accepted is True
 
 
 def test_decimal_serialization():
-    """Los valores Decimal se serializan correctamente a DynamoDB N."""
+    """Decimal values serialize correctly into DynamoDB N."""
     from src.adapters.outbound.dynamo_run_repository import _to_dynamodb
 
     result = _to_dynamodb(Decimal("10.5"))

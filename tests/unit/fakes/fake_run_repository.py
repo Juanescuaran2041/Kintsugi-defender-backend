@@ -1,18 +1,18 @@
 from copy import deepcopy
 from datetime import datetime, timezone
 
-from src.domain.entities.decision import DecisionAtacante
-from src.domain.entities.evidencia import EntradaCustodia
+from src.domain.entities.decision import AttackerDecision
+from src.domain.entities.evidence import CustodyEntry
 from src.shared.exceptions import RunNotFoundError
 
 
 class FakeRunRepository:
-    """Guarda copias, como haría DynamoDB: cambiar un objeto no cambia lo persistido."""
+    """Stores copies, like DynamoDB would: mutating an object does not change what is persisted."""
 
     def __init__(self):
-        self.runs, self.tecnicas, self.hallazgos = {}, {}, {}
-        self.recomendaciones, self.evidencias, self.custody = {}, {}, []
-        self.decisiones = {}
+        self.runs, self.techniques, self.findings = {}, {}, {}
+        self.recommendations, self.evidences, self.custody = {}, {}, []
+        self.decisions = {}
 
     def save_run(self, run):
         self.runs[run.run_id] = deepcopy(run)
@@ -32,43 +32,43 @@ class FakeRunRepository:
         run = self._run(run_id)
         run.score_before, run.score_after = before, after
 
-    def save_tecnica(self, run_id, tecnica):
-        self.tecnicas[run_id, tecnica.fase, tecnica.tecnica_id] = deepcopy(tecnica)
+    def save_technique(self, run_id, technique):
+        self.techniques[run_id, technique.phase, technique.technique_id] = deepcopy(technique)
 
-    def list_tecnicas(self, run_id, fase):
-        return [deepcopy(t) for (r, f, _), t in self.tecnicas.items() if r == run_id and f == fase]
+    def list_techniques(self, run_id, phase):
+        return [deepcopy(t) for (r, f, _), t in self.techniques.items() if r == run_id and f == phase]
 
-    def save_hallazgo(self, hallazgo):
-        self.hallazgos[hallazgo.run_id, hallazgo.hallazgo_id] = deepcopy(hallazgo)
+    def save_finding(self, finding):
+        self.findings[finding.run_id, finding.finding_id] = deepcopy(finding)
 
-    def list_hallazgos(self, run_id):
-        return [deepcopy(h) for (r, _), h in self.hallazgos.items() if r == run_id]
+    def list_findings(self, run_id):
+        return [deepcopy(h) for (r, _), h in self.findings.items() if r == run_id]
 
-    def save_recomendacion(self, rec):
-        self.recomendaciones[rec.run_id, rec.rec_id] = deepcopy(rec)
+    def save_recommendation(self, rec):
+        self.recommendations[rec.run_id, rec.rec_id] = deepcopy(rec)
 
-    def get_recomendacion(self, run_id, rec_id):
-        return deepcopy(self.recomendaciones.get((run_id, rec_id)))
+    def get_recommendation(self, run_id, rec_id):
+        return deepcopy(self.recommendations.get((run_id, rec_id)))
 
-    def list_recomendaciones(self, run_id):
-        return [deepcopy(x) for (r, _), x in self.recomendaciones.items() if r == run_id]
+    def list_recommendations(self, run_id):
+        return [deepcopy(x) for (r, _), x in self.recommendations.items() if r == run_id]
 
-    def save_evidencia(self, evidencia):
-        self.evidencias[evidencia.run_id] = deepcopy(evidencia)
+    def save_evidence(self, evidence):
+        self.evidences[evidence.run_id] = deepcopy(evidence)
 
-    def get_evidencia(self, run_id):
-        return deepcopy(self.evidencias.get(run_id))
+    def get_evidence(self, run_id):
+        return deepcopy(self.evidences.get(run_id))
 
     def append_custody_entry(self, run_id, actor, action, detail):
         now = datetime.now(timezone.utc)
-        self.custody.append(EntradaCustodia(run_id, actor, action, now, deepcopy(detail)))
+        self.custody.append(CustodyEntry(run_id, actor, action, now, deepcopy(detail)))
 
     def list_custody(self, run_id):
         return [e for e in self.custody if e.run_id == run_id]
 
     def save_decision(self, run_id, decision):
-        self.decisiones.setdefault(run_id, [])
-        self.decisiones[run_id].append(deepcopy(decision))
+        self.decisions.setdefault(run_id, [])
+        self.decisions[run_id].append(deepcopy(decision))
 
-    def list_decisiones(self, run_id, fase):
-        return [deepcopy(d) for d in self.decisiones.get(run_id, []) if d.fase == fase]
+    def list_decisions(self, run_id, phase):
+        return [deepcopy(d) for d in self.decisions.get(run_id, []) if d.phase == phase]

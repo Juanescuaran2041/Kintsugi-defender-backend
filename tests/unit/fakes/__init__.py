@@ -5,6 +5,7 @@ from .fake_log_query_port import FakeLogQueryPort
 from .fake_reasoning_engine import FakeReasoningEngine
 from .fake_remediation_port import FakeRemediationPort
 from .fake_run_repository import FakeRunRepository
+from .fake_chat_engine import FakeChatEngine
 
 __all__ = [
     "FakeAttackToolsPort",
@@ -14,4 +15,5 @@ __all__ = [
     "FakeReasoningEngine",
     "FakeRemediationPort",
     "FakeRunRepository",
+    "FakeChatEngine"
 ]

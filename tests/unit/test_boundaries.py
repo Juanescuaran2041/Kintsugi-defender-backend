@@ -1,4 +1,4 @@
-"""R13.1: domain/ y application/ no importan AWS ni adaptadores."""
+"""R13.1: domain/ and application/ import neither AWS nor the adapters."""
 
 import ast
 from pathlib import Path

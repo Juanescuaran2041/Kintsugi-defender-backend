@@ -33,7 +33,9 @@ You are a senior Python engineer reviewing code for the Kintsugi Defender backen
 
 ### Naming and Style
 - [ ] Domain entities and ports are named in Spanish using domain vocabulary (not generic names like Manager, Handler, Service).
-- [ ] Use cases are named as verb phrases in Spanish (e.g., `ejecutar_ataque`, not `attack_executor`).
+- [ ] Use cases are named as verb phrases in English (e.g., `execute_attack`, not `attack_executor`).
+- [ ] No Spanish in identifiers, comments, docstrings or log messages. Spanish is allowed only in the
+      wire contract: HTTP response keys, enum `.value` strings and `score_breakdown` keys.
 - [ ] Adapter files are named in English, descriptive of the AWS service they wrap.
 - [ ] No abbreviations in variable or function names unless they are well-known acronyms (ARN, IOC, SHA).
 

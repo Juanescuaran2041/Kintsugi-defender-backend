@@ -1,4 +1,4 @@
-"""Tests para Boto3AttackTools (G2, tarea 2.2) usando mock de boto3."""
+"""Tests for Boto3AttackTools (G2, task 2.2) with a boto3 mock."""
 
 import json
 from unittest.mock import MagicMock, patch
@@ -6,9 +6,9 @@ from unittest.mock import MagicMock, patch
 import pytest
 
 from src.adapters.outbound.boto3_attack_tools import Boto3AttackTools
-from src.domain.entities.recomendacion import AccionRemediacion
-from src.domain.entities.tecnica_ataque import TecnicaID, TecnicaStatus
-from src.domain.ports.attack_tools_port import ResultadoTecnica
+from src.domain.entities.recommendation import RemediationAction
+from src.domain.entities.attack_technique import TechniqueID, TechniqueStatus
+from src.domain.ports.attack_tools_port import TechniqueResult
 from src.shared.config import Config
 from src.shared.exceptions import AllowlistViolationError
 
@@ -30,7 +30,7 @@ def _make_config() -> Config:
 
 
 def _make_mock_session():
-    """Crea un session mock con clientes mock para STS, IAM y S3."""
+    """Builds a mock session with mock clients for STS, IAM and S3."""
     session = MagicMock()
 
     # Mock STS client
@@ -63,7 +63,7 @@ def _make_mock_session():
     s3_client = MagicMock()
     s3_client.list_buckets.return_value = {
         "Buckets": [
-            {"Name": "bucket-senuelo", "CreationDate": "2026-01-01"},
+            {"Name": "decoy-bucket", "CreationDate": "2026-01-01"},
             {"Name": "otro-bucket", "CreationDate": "2026-01-02"},
         ]
     }
@@ -108,76 +108,76 @@ def _make_tools(mock_session=None):
 
 
 def test_target_arn():
-    """target_arn retorna el ARN correcto para cada técnica."""
+    """target_arn returns the right ARN for each technique."""
     tools = _make_tools()
-    assert tools.target_arn(TecnicaID.T1078_004) == "arn:aws:sts::*:get-caller-identity"
-    assert tools.target_arn(TecnicaID.T1087_004) == "arn:aws:iam::*:user"
-    assert tools.target_arn(TecnicaID.T1526) == "arn:aws:s3:::*"
-    assert tools.target_arn(TecnicaID.T1530) == "arn:aws:s3:::decoy/*"
-    assert tools.target_arn(TecnicaID.IAM_ESCALATION) == "arn:aws:iam::*:policy"
+    assert tools.target_arn(TechniqueID.T1078_004) == "arn:aws:sts::*:get-caller-identity"
+    assert tools.target_arn(TechniqueID.T1087_004) == "arn:aws:iam::*:user"
+    assert tools.target_arn(TechniqueID.T1526) == "arn:aws:s3:::*"
+    assert tools.target_arn(TechniqueID.T1530) == "arn:aws:s3:::decoy/*"
+    assert tools.target_arn(TechniqueID.IAM_ESCALATION) == "arn:aws:iam::*:policy"
 
 
-def test_validate_target_arn_permitido():
-    """validate_target_arn retorna True para ARNs en la allowlist."""
+def test_validate_target_arn_allowed():
+    """validate_target_arn returns True for ARNs in the allowlist."""
     tools = _make_tools()
     assert tools.validate_target_arn("arn:aws:sts::*:get-caller-identity") is True
     assert tools.validate_target_arn("arn:aws:s3:::decoy/objeto.json") is True
 
 
-def test_validate_target_arn_no_permitido():
-    """validate_target_arn retorna False para ARNs no permitidos."""
+def test_validate_target_arn_not_allowed():
+    """validate_target_arn returns False for ARNs that are not allowed."""
     tools = _make_tools()
     assert tools.validate_target_arn("arn:aws:ec2::*:instance/*") is False
 
 
-def test_ejecutar_t1078_004_exito():
+def test_execute_t1078_004_success():
     """T1078.004 ejecuta GetCallerIdentity exitosamente."""
     tools = _make_tools()
-    resultado = tools.execute(TecnicaID.T1078_004)
+    result = tools.execute(TechniqueID.T1078_004)
 
-    assert isinstance(resultado, ResultadoTecnica)
-    assert resultado.status == TecnicaStatus.SUCCESS
-    assert resultado.recursos == ["arn:aws:iam::123456789012:user/kintsugi-decoy"]
+    assert isinstance(result, TechniqueResult)
+    assert result.status == TechniqueStatus.SUCCESS
+    assert result.resources == ["arn:aws:iam::123456789012:user/kintsugi-decoy"]
 
 
-def test_ejecutar_t1087_004_exito():
+def test_execute_t1087_004_success():
     """T1087.004 ejecuta ListUsers exitosamente."""
     tools = _make_tools()
-    resultado = tools.execute(TecnicaID.T1087_004)
+    result = tools.execute(TechniqueID.T1087_004)
 
-    assert resultado.status == TecnicaStatus.SUCCESS
-    assert len(resultado.recursos) == 2
+    assert result.status == TechniqueStatus.SUCCESS
+    assert len(result.resources) == 2
 
 
-def test_ejecutar_t1526_exito():
+def test_execute_t1526_success():
     """T1526 ejecuta ListBuckets exitosamente."""
     tools = _make_tools()
-    resultado = tools.execute(TecnicaID.T1526)
+    result = tools.execute(TechniqueID.T1526)
 
-    assert resultado.status == TecnicaStatus.SUCCESS
-    assert len(resultado.recursos) == 2
+    assert result.status == TechniqueStatus.SUCCESS
+    assert len(result.resources) == 2
 
 
-def test_ejecutar_t1530_exito():
-    """T1530 ejecuta GetObject en bucket señuelo exitosamente."""
+def test_execute_t1530_success():
+    """T1530 runs GetObject on the decoy bucket successfully."""
     tools = _make_tools()
-    resultado = tools.execute(TecnicaID.T1530)
+    result = tools.execute(TechniqueID.T1530)
 
-    assert resultado.status == TecnicaStatus.SUCCESS
-    assert "datos-senuelo.json" in resultado.recursos[0]
+    assert result.status == TechniqueStatus.SUCCESS
+    assert "datos-senuelo.json" in result.resources[0]
 
 
-def test_ejecutar_t1098_001_bloqueada_por_el_boundary():
-    """T1098.001 (AttachUserPolicy): AccessDenied cuenta como bloqueada."""
+def test_execute_t1098_001_blocked_by_the_boundary():
+    """T1098.001 (AttachUserPolicy): AccessDenied counts as blocked."""
     tools = _make_tools()
-    resultado = tools.execute(TecnicaID.IAM_ESCALATION)
+    result = tools.execute(TechniqueID.IAM_ESCALATION)
 
-    assert resultado.status == TecnicaStatus.BLOCKED
-    assert "AccessDenied" in resultado.error_detail
+    assert result.status == TechniqueStatus.BLOCKED
+    assert "AccessDenied" in result.error_detail
 
 
-def test_ejecutar_arn_no_permitido_lanza_excepcion():
-    """Ejecutar con ARN no permitido lanza AllowlistViolationError."""
+def test_execute_with_disallowed_arn_raises():
+    """Running with a disallowed ARN raises AllowlistViolationError."""
     config = Config.from_env({
         "ALLOWLIST_ARNS": json.dumps([]),
         "DECOY_USER_NAME": "kintsugi-decoy",
@@ -189,15 +189,15 @@ def test_ejecutar_arn_no_permitido_lanza_excepcion():
         tools = Boto3AttackTools(config)
 
     with pytest.raises(AllowlistViolationError):
-        tools.execute(TecnicaID.T1078_004)
+        tools.execute(TechniqueID.T1078_004)
 
 
-def test_aplicar_remediacion_revocar_clave():
-    """apply con REVOCAR_CLAVE_FILTRADA llama update_access_key."""
+def test_apply_remediation_revoke_key():
+    """apply with REVOKE_LEAKED_KEY calls update_access_key."""
     tools = _make_tools()
-    tools.apply(AccionRemediacion.REVOCAR_CLAVE_FILTRADA, "r1")
+    tools.apply(RemediationAction.REVOKE_LEAKED_KEY, "r1")
 
-    # Verificar que se llamó a update_access_key en el cliente IAM
+    # Check that update_access_key was called on the IAM client
     iam_client = tools._session.client("iam")
     assert iam_client.update_access_key.called
     call_kwargs = iam_client.update_access_key.call_args.kwargs
@@ -205,10 +205,10 @@ def test_aplicar_remediacion_revocar_clave():
     assert call_kwargs["UserName"] == "kintsugi-decoy"
 
 
-def test_aplicar_remediacion_denegar_usuarios():
-    """apply con DENEGAR_ENUMERACION_USUARIOS pone policy inline."""
+def test_apply_remediation_deny_users():
+    """apply with DENY_USER_ENUMERATION puts an inline policy."""
     tools = _make_tools()
-    tools.apply(AccionRemediacion.DENEGAR_ENUMERACION_USUARIOS, "r1")
+    tools.apply(RemediationAction.DENY_USER_ENUMERATION, "r1")
 
     iam_client = tools._session.client("iam")
     assert iam_client.put_user_policy.called
@@ -217,10 +217,10 @@ def test_aplicar_remediacion_denegar_usuarios():
     assert "iam:ListUsers" in call_kwargs["PolicyDocument"]
 
 
-def test_aplicar_remediacion_denegar_buckets():
-    """apply con DENEGAR_LISTADO_BUCKETS pone policy inline."""
+def test_apply_remediation_deny_buckets():
+    """apply with DENY_BUCKET_LISTING puts an inline policy."""
     tools = _make_tools()
-    tools.apply(AccionRemediacion.DENEGAR_LISTADO_BUCKETS, "r1")
+    tools.apply(RemediationAction.DENY_BUCKET_LISTING, "r1")
 
     iam_client = tools._session.client("iam")
     assert iam_client.put_user_policy.called
@@ -229,10 +229,10 @@ def test_aplicar_remediacion_denegar_buckets():
     assert "s3:ListAllMyBuckets" in call_kwargs["PolicyDocument"]
 
 
-def test_aplicar_remediacion_denegar_lectura_senuelo():
-    """apply con DENEGAR_LECTURA_SENUELO pone policy inline."""
+def test_apply_remediation_deny_decoy_read():
+    """apply with DENY_DECOY_READ puts an inline policy."""
     tools = _make_tools()
-    tools.apply(AccionRemediacion.DENEGAR_LECTURA_SENUELO, "r1")
+    tools.apply(RemediationAction.DENY_DECOY_READ, "r1")
 
     iam_client = tools._session.client("iam")
     assert iam_client.put_user_policy.called
@@ -241,22 +241,22 @@ def test_aplicar_remediacion_denegar_lectura_senuelo():
     assert "s3:GetObject" in call_kwargs["PolicyDocument"]
 
 
-def test_aplicar_remediacion_alarmas():
-    """apply con alarmas no lanza excepción."""
+def test_apply_remediation_alarms():
+    """apply with the alarms does not raise."""
     tools = _make_tools()
-    tools.apply(AccionRemediacion.ALARMA_CLAVE_FILTRADA, "r1")
-    tools.apply(AccionRemediacion.ALARMA_ESCALADA, "r1")
+    tools.apply(RemediationAction.ALARM_LEAKED_KEY, "r1")
+    tools.apply(RemediationAction.ALARM_ESCALATION, "r1")
 
 
-def test_la_remediacion_usa_el_rol_propio_no_la_clave_filtrada():
+def test_remediation_uses_own_role_not_the_leaked_key():
     tools = _make_tools()
-    tools.apply(AccionRemediacion.DENEGAR_ENUMERACION_USUARIOS, "r1")
+    tools.apply(RemediationAction.DENY_USER_ENUMERATION, "r1")
 
     for llamada in tools._session.client.call_args_list:
         assert "aws_access_key_id" not in llamada.kwargs
 
 
-def test_reset_reactiva_la_clave_revocada():
+def test_reset_reactivates_the_revoked_key():
     tools = _make_tools()
     iam = tools._session.client("iam")
     iam.list_access_keys.return_value = {
@@ -272,10 +272,10 @@ def test_reset_reactiva_la_clave_revocada():
     )
 
 
-def test_reset_no_lanza_excepcion():
-    """reset no lanza excepción."""
+def test_reset_does_not_raise():
+    """reset does not raise."""
     tools = _make_tools()
-    tools.reset()  # debe retornar sin error
+    tools.reset()  # must return without error
 
 
 if __name__ == "__main__":

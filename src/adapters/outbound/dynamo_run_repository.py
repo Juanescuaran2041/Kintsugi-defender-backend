@@ -1,18 +1,18 @@
-"""Adaptador DynamoDB para RunRepository (G2, tarea 2.1).
+"""DynamoDB adapter for RunRepository (G2, task 2.1).
 
-Implementa el puerto RunRepository sobre una sola tabla DynamoDB.
-Todas las entidades comparten la tabla runs_table con claves PK/SK:
+Implements the RunRepository port on a single DynamoDB table. Every entity shares
+runs_table, keyed by PK/SK:
 
-  Runs:         PK=RUN#{run_id}, SK=METADATA
-  Técnicas:     PK=RUN#{run_id}, SK=TECNICA#{fase}#{tecnica_id}
-  Hallazgos:    PK=RUN#{run_id}, SK=FINDING#{hallazgo_id}
-  Recomend.:    PK=RUN#{run_id}, SK=REC#{rec_id}
-  Evidencia:    PK=RUN#{run_id}, SK=EVIDENCIA
-  Custodia:     PK=RUN#{run_id}, SK=CUSTODY#{timestamp}#{unique}
-  Decisiones:   PK=RUN#{run_id}, SK=DECISION#{fase}#{paso:03d}
+  Runs:             PK=RUN#{run_id}, SK=METADATA
+  Techniques:       PK=RUN#{run_id}, SK=TECHNIQUE#{phase}#{technique_id}
+  Findings:         PK=RUN#{run_id}, SK=FINDING#{finding_id}
+  Recommendations:  PK=RUN#{run_id}, SK=REC#{rec_id}
+  Evidence:         PK=RUN#{run_id}, SK=EVIDENCE
+  Custody:          PK=RUN#{run_id}, SK=CUSTODY#{timestamp}#{unique}
+  Decisions:        PK=RUN#{run_id}, SK=DECISION#{phase}#{step:03d}
 
-La custodia usa ConditionExpression attribute_not_exists(SK) para ser
-append-only y nunca sobrescribir una entrada existente.
+The custody chain uses ConditionExpression attribute_not_exists(SK) so that it is
+append-only and never overwrites an existing entry.
 """
 
 from __future__ import annotations
@@ -27,25 +27,26 @@ from typing import Any, Union, get_args, get_origin, get_type_hints
 import boto3
 from boto3.dynamodb.types import TypeDeserializer, TypeSerializer
 
-from src.domain.entities.decision import DecisionAtacante, DecisionAtacanteOrigen
-from src.domain.entities.evidencia import (
-    AccionCustodia,
-    EntradaCustodia,
-    Evidencia,
+from src.domain.entities.decision import AttackerDecision, AttackerDecisionSource
+from src.domain.entities.evidence import (
+    CustodyAction,
+    CustodyEntry,
+    Evidence,
 )
-from src.domain.entities.hallazgo import Hallazgo, Hipotesis
-from src.domain.entities.recomendacion import (
-    AccionRemediacion,
-    EstadoRecomendacion,
-    NivelRiesgo,
-    Recomendacion,
-    TipoRecomendacion,
+from src.domain.entities.finding import Finding, Hypothesis
+from src.domain.entities.recommendation import (
+    RemediationAction,
+    RecommendationStatus,
+    RiskLevel,
+    Recommendation,
+    RecommendationType,
 )
 from src.domain.entities.run import Run, RunMode, RunStatus
-from src.domain.entities.tecnica_ataque import Fase, TecnicaAtaque, TecnicaID
+from src.domain.entities.attack_technique import Phase, AttackTechnique, TechniqueID
 from src.domain.ports.run_repository import RunRepository
 from src.shared.config import (
     Config,
+    SK_EVIDENCE,
     pk,
     sk_custody,
     sk_decision,
@@ -60,23 +61,23 @@ deserializer = TypeDeserializer()
 
 
 def _to_dynamodb(item: Any) -> Any:
-    """Serializa un valor de Python al formato de DynamoDB."""
+    """Serializes a Python value into the DynamoDB wire format."""
     return serializer.serialize(item)
 
 
 def _from_dynamodb(item: Any) -> Any:
-    """Deserializa un valor de DynamoDB a Python."""
+    """Deserializes a DynamoDB value into Python."""
     return deserializer.deserialize(item)
 
 
 def _entity_to_item(entity: Any) -> dict[str, Any]:
-    """Convierte una entidad dataclass a un ítem de DynamoDB (dict plano)."""
+    """Turns a dataclass entity into a DynamoDB item (a flat dict)."""
     data = _dataclass_to_dict(entity)
     return {k: _to_dynamodb(v) for k, v in data.items()}
 
 
 def _dataclass_to_dict(obj: Any) -> Any:
-    """Valores que TypeSerializer acepta: sin datetime, Enum ni float."""
+    """Values TypeSerializer accepts: no datetime, Enum or float."""
     if isinstance(obj, datetime):
         return obj.isoformat()
     if isinstance(obj, Enum):
@@ -93,13 +94,13 @@ def _dataclass_to_dict(obj: Any) -> Any:
 
 
 def _dict_to_dataclass(cls: Any, data: dict[str, Any]) -> Any:
-    """Reconstruye un dataclass (y los anidados) desde un dict plano."""
+    """Rebuilds a dataclass (and any nested ones) from a flat dict."""
     hints = get_type_hints(cls)
     return cls(**{k: _deserialize_field(v, hints[k]) for k, v in data.items() if k in hints})
 
 
 def _deserialize_field(value: Any, tp: Any) -> Any:
-    """Deserializa un valor según su anotación de tipo."""
+    """Deserializes a value according to its type annotation."""
     if value is None:
         return None
     origin = get_origin(tp)
@@ -121,7 +122,7 @@ def _deserialize_field(value: Any, tp: Any) -> Any:
 
 
 class DynamoRunRepository(RunRepository):
-    """Implementación de RunRepository sobre DynamoDB."""
+    """RunRepository implemented on DynamoDB."""
 
     def __init__(self, config: Config, client: Any | None = None) -> None:
         self._config = config
@@ -190,76 +191,76 @@ class DynamoRunRepository(RunRepository):
             },
         )
 
-    # --- Técnicas ------------------------------------------------------
+    # --- Techniques -----------------------------------------------------
 
-    def save_tecnica(self, run_id: str, tecnica: TecnicaAtaque) -> None:
+    def save_technique(self, run_id: str, technique: AttackTechnique) -> None:
         self._put(
             pk(run_id),
-            sk_technique(tecnica.fase.value, tecnica.tecnica_id.value),
-            tecnica,
+            sk_technique(technique.phase.value, technique.technique_id.value),
+            technique,
         )
 
-    def list_tecnicas(self, run_id: str, fase: Fase) -> list[TecnicaAtaque]:
-        items = self._query(pk(run_id), f"TECNICA#{fase.value}#")
-        tecnicas: list[TecnicaAtaque] = []
+    def list_techniques(self, run_id: str, phase: Phase) -> list[AttackTechnique]:
+        items = self._query(pk(run_id), f"TECHNIQUE#{phase.value}#")
+        techniques: list[AttackTechnique] = []
         for item in items:
             data = {k: _from_dynamodb(v) for k, v in item.items() if k not in ("PK", "SK")}
-            tecnicas.append(_dict_to_dataclass(TecnicaAtaque, data))
-        return tecnicas
+            techniques.append(_dict_to_dataclass(AttackTechnique, data))
+        return techniques
 
-    # --- Hallazgos -----------------------------------------------------
+    # --- Findings -------------------------------------------------------
 
-    def save_hallazgo(self, hallazgo: Hallazgo) -> None:
-        self._put(pk(hallazgo.run_id), sk_finding(hallazgo.hallazgo_id), hallazgo)
+    def save_finding(self, finding: Finding) -> None:
+        self._put(pk(finding.run_id), sk_finding(finding.finding_id), finding)
 
-    def list_hallazgos(self, run_id: str) -> list[Hallazgo]:
+    def list_findings(self, run_id: str) -> list[Finding]:
         items = self._query(pk(run_id), "FINDING#")
-        hallazgos: list[Hallazgo] = []
+        findings: list[Finding] = []
         for item in items:
             data = {k: _from_dynamodb(v) for k, v in item.items() if k not in ("PK", "SK")}
-            hallazgos.append(_dict_to_dataclass(Hallazgo, data))
-        return hallazgos
+            findings.append(_dict_to_dataclass(Finding, data))
+        return findings
 
-    # --- Recomendaciones -----------------------------------------------
+    # --- Recommendations -------------------------------------------------
 
-    def save_recomendacion(self, rec: Recomendacion) -> None:
+    def save_recommendation(self, rec: Recommendation) -> None:
         self._put(pk(rec.run_id), sk_recommendation(rec.rec_id), rec)
 
-    def get_recomendacion(self, run_id: str, rec_id: str) -> Recomendacion | None:
+    def get_recommendation(self, run_id: str, rec_id: str) -> Recommendation | None:
         item = self._get(pk(run_id), sk_recommendation(rec_id))
         if not item:
             return None
         data = {k: _from_dynamodb(v) for k, v in item.items() if k not in ("PK", "SK")}
-        return _dict_to_dataclass(Recomendacion, data)
+        return _dict_to_dataclass(Recommendation, data)
 
-    def list_recomendaciones(self, run_id: str) -> list[Recomendacion]:
+    def list_recommendations(self, run_id: str) -> list[Recommendation]:
         items = self._query(pk(run_id), "REC#")
-        recs: list[Recomendacion] = []
+        recs: list[Recommendation] = []
         for item in items:
             data = {k: _from_dynamodb(v) for k, v in item.items() if k not in ("PK", "SK")}
-            recs.append(_dict_to_dataclass(Recomendacion, data))
+            recs.append(_dict_to_dataclass(Recommendation, data))
         return recs
 
-    # --- Evidencia -----------------------------------------------------
+    # --- Evidence -------------------------------------------------------
 
-    def save_evidencia(self, evidencia: Evidencia) -> None:
-        self._put(pk(evidencia.run_id), "EVIDENCIA", evidencia)
+    def save_evidence(self, evidence: Evidence) -> None:
+        self._put(pk(evidence.run_id), SK_EVIDENCE, evidence)
 
-    def get_evidencia(self, run_id: str) -> Evidencia | None:
-        item = self._get(pk(run_id), "EVIDENCIA")
+    def get_evidence(self, run_id: str) -> Evidence | None:
+        item = self._get(pk(run_id), SK_EVIDENCE)
         if not item:
             return None
         data = {k: _from_dynamodb(v) for k, v in item.items() if k not in ("PK", "SK")}
-        return _dict_to_dataclass(Evidencia, data)
+        return _dict_to_dataclass(Evidence, data)
 
-    # --- Custodia ------------------------------------------------------
+    # --- Custody chain ----------------------------------------------------
 
     def append_custody_entry(
-        self, run_id: str, actor: str, action: AccionCustodia, detail: dict
+        self, run_id: str, actor: str, action: CustodyAction, detail: dict
     ) -> None:
         now = datetime.now(timezone.utc)
         sk = sk_custody(now.isoformat(), actor)
-        entry = EntradaCustodia(
+        entry = CustodyEntry(
             run_id=run_id,
             actor=actor,
             action=action,
@@ -276,27 +277,27 @@ class DynamoRunRepository(RunRepository):
             ConditionExpression="attribute_not_exists(SK)",
         )
 
-    def list_custody(self, run_id: str) -> list[EntradaCustodia]:
+    def list_custody(self, run_id: str) -> list[CustodyEntry]:
         items = self._query(pk(run_id), "CUSTODY#")
-        entries: list[EntradaCustodia] = []
+        entries: list[CustodyEntry] = []
         for item in items:
             data = {k: _from_dynamodb(v) for k, v in item.items() if k not in ("PK", "SK")}
-            entries.append(_dict_to_dataclass(EntradaCustodia, data))
+            entries.append(_dict_to_dataclass(CustodyEntry, data))
         return entries
 
-    # --- Decisiones del atacante ---------------------------------------
+    # --- Attacker decisions -------------------------------------------------
 
-    def save_decision(self, run_id: str, decision: DecisionAtacante) -> None:
+    def save_decision(self, run_id: str, decision: AttackerDecision) -> None:
         self._put(
             pk(run_id),
-            sk_decision(decision.fase, decision.paso),
+            sk_decision(decision.phase, decision.step),
             decision,
         )
 
-    def list_decisiones(self, run_id: str, fase: str) -> list[DecisionAtacante]:
-        items = self._query(pk(run_id), f"DECISION#{fase}#")
-        decisions: list[DecisionAtacante] = []
+    def list_decisions(self, run_id: str, phase: str) -> list[AttackerDecision]:
+        items = self._query(pk(run_id), f"DECISION#{phase}#")
+        decisions: list[AttackerDecision] = []
         for item in items:
             data = {k: _from_dynamodb(v) for k, v in item.items() if k not in ("PK", "SK")}
-            decisions.append(_dict_to_dataclass(DecisionAtacante, data))
+            decisions.append(_dict_to_dataclass(AttackerDecision, data))
         return decisions

@@ -1,4 +1,4 @@
-"""Tests para SSMKillSwitch (G2, tarea 2.4) usando mock de boto3 SSM."""
+"""Tests for SSMKillSwitch (G2, task 2.4) with a boto3 SSM mock."""
 
 from unittest.mock import MagicMock
 
@@ -17,7 +17,7 @@ def _make_config() -> Config:
 
 
 def _make_mock_ssm(parameter_value: str | None = None, raise_on_get: bool = False):
-    """Crea un cliente SSM mock."""
+    """Builds a mock SSM client."""
     ssm = MagicMock()
 
     if raise_on_get:
@@ -43,29 +43,29 @@ def _make_killswitch(ssm=None):
     return SSMKillSwitch(config, client=ssm)
 
 
-def test_is_active_false_por_defecto():
-    """Sin parámetro en SSM, is_active retorna False."""
+def test_is_active_false_by_default():
+    """With no parameter in SSM, is_active returns False."""
     ssm = _make_mock_ssm(parameter_value="0")
     ks = _make_killswitch(ssm)
     assert ks.is_active() is False
 
 
-def test_is_active_true_con_valor_1():
-    """Con valor "1" en SSM, is_active retorna True."""
+def test_is_active_true_with_value_1():
+    """With value "1" in SSM, is_active returns True."""
     ssm = _make_mock_ssm(parameter_value="1")
     ks = _make_killswitch(ssm)
     assert ks.is_active() is True
 
 
-def test_is_active_false_quando_parametro_no_existe():
-    """Si el parámetro no existe (ParameterNotFound), is_active retorna False."""
+def test_is_active_false_when_the_parameter_is_missing():
+    """When the parameter is missing (ParameterNotFound), is_active returns False."""
     ssm = _make_mock_ssm(raise_on_get=True)
     ks = _make_killswitch(ssm)
     assert ks.is_active() is False
 
 
-def test_activate_guarda_valor_1():
-    """activate() llama a put_parameter con Value="1"."""
+def test_activate_stores_value_1():
+    """activate() calls put_parameter with Value="1"."""
     ssm = _make_mock_ssm()
     ks = _make_killswitch(ssm)
     ks.activate()
@@ -78,8 +78,8 @@ def test_activate_guarda_valor_1():
     assert call_kwargs["Overwrite"] is True
 
 
-def test_deactivate_guarda_valor_0():
-    """deactivate() llama a put_parameter con Value="0"."""
+def test_deactivate_stores_value_0():
+    """deactivate() calls put_parameter with Value="0"."""
     ssm = _make_mock_ssm()
     ks = _make_killswitch(ssm)
     ks.deactivate()
@@ -89,15 +89,15 @@ def test_deactivate_guarda_valor_0():
     assert call_kwargs["Value"] == "0"
 
 
-def test_ciclo_activar_desactivar():
-    """Activar y desactivar cambian el estado correctamente."""
-    estado = {"valor": "0"}
+def test_activate_deactivate_cycle():
+    """Activating and deactivating flip the state correctly."""
+    status = {"valor": "0"}
 
     def get_parameter_side_effect(Name, **kwargs):
-        return {"Parameter": {"Value": estado["valor"]}}
+        return {"Parameter": {"Value": status["valor"]}}
 
     def put_parameter_side_effect(Name, Value, **kwargs):
-        estado["valor"] = Value
+        status["valor"] = Value
 
     ssm = MagicMock()
     ssm.get_parameter.side_effect = get_parameter_side_effect
