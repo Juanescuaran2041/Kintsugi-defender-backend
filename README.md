@@ -55,7 +55,7 @@ flowchart TB
     U -->|token de operador| API[API Gateway HTTP] --> LA[Lambda API]
     LA --> SF[Step Functions] --> LT[Lambda de tareas]
     SF -->|espera la aprobación| LA
-    LT --> BR[Bedrock: Claude Haiku 4.5]
+    LT --> BR[Bedrock: Amazon Nova Lite]
     LT --> LAB[Laboratorio señuelo: usuario IAM y bucket S3]
     LAB --> CT[CloudTrail con data events] --> RS[(S3 de registros)]
     RS --> AT[Athena + Glue] --> LT
@@ -86,7 +86,7 @@ flowchart TB
 
 El código sigue una arquitectura hexagonal: el dominio y los casos de uso no dependen de AWS.
 
-**Si Bedrock no responde**, el ciclo no se detiene: el atacante sigue el orden del catálogo, el veredicto se calcula con los registros y las recomendaciones salen del catálogo. La consola marca esos pasos. La cuenta de la demo es nueva y AWS aún la está verificando, así que hoy el razonamiento lo hace el modelo de respaldo (`gpt-oss-120b` en Groq); Bedrock se intenta primero en cada llamada.
+La demo usa **Amazon Nova Lite en Bedrock** para el chat y el razonamiento. Si Bedrock falla, puede intervenir un proveedor externo de respaldo. Si ambos fallan, el flujo conserva las reglas del laboratorio y el chat puede quedar temporalmente fuera de servicio.
 
 ## Estado
 
@@ -118,7 +118,7 @@ npx aws-cdk@2 bootstrap
 npx aws-cdk@2 deploy -c web_dist=..\Kintsugi-defender-frontend\dist
 ```
 
-Sin `web_dist` no se publica el dashboard (y se borra si ya estaba). Otros contextos: `-c simulated_lab=1` (no toca IAM real) y `-c budget_email=<correo>`. Para usar Claude en Bedrock hay que enviar antes el formulario de casos de uso de Anthropic en la consola y tener cuota de tokens en la región del modelo (`us-west-2`).
+Sin `web_dist` no se publica el dashboard (y se borra si ya estaba). Otros contextos: `-c simulated_lab=1` (no toca IAM real) y `-c budget_email=<correo>`. Para Nova Lite verifica la cuota del perfil regional en `us-west-2`.
 
 ### Modelo de respaldo
 
