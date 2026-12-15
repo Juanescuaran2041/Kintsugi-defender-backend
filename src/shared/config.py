@@ -43,7 +43,7 @@ class Config:
             region=get("AWS_DEFAULT_REGION", "us-east-1"),
             lab_account_id=get("LAB_ACCOUNT_ID", ""),
             allowlist_arns=tuple(json.loads(get("ALLOWLIST_ARNS", "[]"))),
-            bedrock_model_id=get("BEDROCK_MODEL_ID", "us.anthropic.claude-haiku-4-5-20251001-v1:0"),
+            bedrock_model_id=get("BEDROCK_MODEL_ID", "us.amazon.nova-lite-v1:0"),
             bedrock_region=get("BEDROCK_REGION") or get("AWS_DEFAULT_REGION", "us-east-1"),
             guardrail_id=get("GUARDRAIL_ID", ""),
             attacker_max_steps=int(get("ATTACKER_MAX_STEPS", "10")),

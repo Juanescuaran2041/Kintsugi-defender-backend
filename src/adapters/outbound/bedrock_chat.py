@@ -13,7 +13,11 @@ blocked or truncated fragment never reaches the operator or the logs.
 The client is injected in the constructor, so tests can fake it and lambdas.py
 can wrap it in ``WithFallback``: anything that speaks ``converse`` will do.
 That wrapper is what answers today, because this account has no Bedrock
-inference quota at all -- every model throttles on the first call.
+inference quota at all: every model throttles on the first call, Nova included,
+and the quota is not adjustable through Service Quotas. The configured model is
+Nova anyway, so the day AWS grants quota the chat answers from Bedrock with no
+code change, and until then the error says throttling rather than pointing at an
+Anthropic form that was never the real obstacle.
 """
 
 from __future__ import annotations

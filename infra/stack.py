@@ -25,7 +25,9 @@ from aws_cdk import aws_stepfunctions_tasks as tasks
 from constructs import Construct
 
 ROOT = Path(__file__).resolve().parents[1]
-MODEL = "us.anthropic.claude-haiku-4-5-20251001-v1:0"
+# Nova, not Anthropic: Anthropic models refuse this account until a use case
+# form is filled, while Nova only ever waits on the account's Bedrock quota.
+MODEL = "us.amazon.nova-lite-v1:0"
 # On new accounts the Bedrock quota can be 0 in one region and not in another.
 MODEL_REGION = "us-west-2"
 

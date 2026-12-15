@@ -1,7 +1,7 @@
 """Bedrock adapter for ReasoningEngine (G2, task 2.6).
 
 Calls ``bedrock-runtime`` with ``converse`` (the model configured in
-``BEDROCK_MODEL_ID``; by default a Claude Haiku 4.5 inference profile), applies
+``BEDROCK_MODEL_ID``; by default an Amazon Nova Lite inference profile), applies
 Guardrails when ``GUARDRAIL_ID`` is set and honours the ``MAX_TOKENS_PER_INVOKE``
 limit per invocation (D17, R2.5, R2.7).
 
