@@ -60,6 +60,13 @@ flowchart LR
 | T1530 | Leer datos de S3 |
 | T1098.001 | Escalar privilegios |
 
+**El chat del operador.** Terminado un ejercicio, se puede preguntar por él en
+español: qué pasó, por qué cambió el puntaje, qué técnica quedó bloqueada. El
+contexto lo arma el servidor leyendo el run guardado —recuentos, resultados por
+fase y el desglose del puntaje—, así que el cliente no puede ampliar lo que ve el
+modelo. La respuesta vuelve en texto plano, porque el panel la imprime tal cual.
+Detalle del contrato en la [referencia de la API](docs/api.md).
+
 > **Para probar la demo:** hay un solo laboratorio, así que lanza **un run a la vez** y espera a que termine antes de crear otro.
 
 ## Infraestructura en AWS

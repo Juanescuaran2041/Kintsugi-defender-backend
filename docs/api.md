@@ -242,6 +242,62 @@ Sella y verifica la evidencia del run en S3 con Object Lock y SHA-256 (R5.1).
 
 ---
 
+### POST /runs/{runId}/chat — Preguntar sobre el run
+
+Responde una pregunta del operador sobre un run concreto. El contexto lo arma el
+servidor a partir del run guardado, así que el cliente no puede ampliar lo que ve
+el modelo: solo envía la pregunta y, como mucho, los últimos tres turnos.
+
+**Request body:**
+```json
+{
+  "message": "¿Por qué subió tanto el puntaje?",
+  "history": [
+    {"role": "user", "content": "¿Cuál era el puntaje inicial?"},
+    {"role": "assistant", "content": "El puntaje antes del run era 38."}
+  ]
+}
+```
+
+`message` es obligatorio, de 1 a 1000 caracteres. `history` es opcional: una lista
+de turnos alternos que empieza por `user`, de longitud par y como máximo 6. Cada
+turno lleva exactamente `role` y `content`. Cualquier otra forma, incluido el rol
+`system`, se rechaza con 400 antes de llamar al modelo.
+
+**Response 200:**
+```json
+{
+  "answer": "El puntaje aumentó del 38 al 98 debido a una mejora en la cobertura y la reducción, que pasaron del 20 % al 100 %."
+}
+```
+
+La respuesta es texto plano: el panel la imprime tal cual, así que el adaptador
+quita el formato Markdown antes de devolverla.
+
+**Response 400:**
+```json
+{
+  "error": "VALIDATION_ERROR",
+  "message": "El cuerpo de la petición del chat es inválido.",
+  "field": "body"
+}
+```
+
+**Response 404:** Run no encontrado.
+
+**Response 503:**
+```json
+{
+  "error": "CHAT_UNAVAILABLE",
+  "message": "El asistente no está disponible."
+}
+```
+
+Ocurre cuando ni Bedrock ni el proveedor de respaldo responden, por ejemplo al
+agotarse una cuota. El motivo concreto queda en CloudWatch, no en la respuesta.
+
+---
+
 ### POST /killswitch — Activar Kill Switch
 
 **Request:**
@@ -294,6 +350,54 @@ Devuelve el puntaje antes y después del reataque según la fórmula D13.
 
 ---
 
+### POST /review — Estimar la próxima revisión
+
+Calcula la probabilidad de requerir correcciones con los coeficientes de la
+regresión logística entrenada en SageMaker Processing, y recomienda qué indicador
+atender primero. No necesita un run: funciona por sí sola.
+
+**Request body:** exactamente los tres indicadores, enteros.
+```json
+{
+  "mfa_percent": 27,
+  "unencrypted_percent": 60,
+  "key_age_days": 115
+}
+```
+
+Rangos: `mfa_percent` y `unencrypted_percent` de 0 a 100, `key_age_days` de 0 a 365.
+
+**Response 200:**
+```json
+{
+  "probability": 0.7178,
+  "action": "Pide al responsable de accesos que active la verificación en dos pasos en las cuentas pendientes y confirme la cobertura.",
+  "explanation": "Es bueno hacer la revisión porque así nos aseguramos de que las cuentas estén más protegidas.",
+  "synthetic": true,
+  "job": "kintsugi-review-1797308364",
+  "metrics": {
+    "train": 4000, "test": 1000, "accuracy": 0.721,
+    "majority_accuracy": 0.533, "roc_auc": 0.8016, "brier": 0.1815
+  }
+}
+```
+
+`synthetic` recuerda que el modelo se entrenó con datos sintéticos: la estimación
+describe el escenario ingresado y no mide la probabilidad de sufrir un ataque.
+`explanation` la redacta Nova Lite en Bedrock y es `null` si el modelo no responde
+o si su texto no cumple las reglas; la estimación y la medida se devuelven igual.
+
+**Response 400:**
+```json
+{
+  "error": "VALIDATION_ERROR",
+  "message": "Ingresa un entero entre 0 y 100.",
+  "field": "mfa_percent"
+}
+```
+
+---
+
 ## Códigos de error
 
 | Código | HTTP | Significado |
@@ -305,5 +409,6 @@ Devuelve el puntaje antes y después del reataque según la fórmula D13.
 | `EVIDENCE_TAMPERED` | 422 | El hash de evidencia no coincide (alterada) |
 | `SCORE_NOT_READY` | 422 | El Run aún no completó el ciclo completo |
 | `INTERNAL_ERROR` | 500 | Error interno (sin stack trace al cliente) |
+| `CHAT_UNAVAILABLE` | 503 | Ni Bedrock ni el proveedor de respaldo respondieron |
 
 Nunca se exponen stack traces al cliente (D4 de design.md).
