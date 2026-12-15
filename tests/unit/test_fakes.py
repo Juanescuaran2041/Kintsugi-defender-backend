@@ -8,6 +8,7 @@ from src.domain.entities.evidence import CustodyAction
 from src.domain.entities.recommendation import COVERS, RemediationAction
 from src.domain.entities.run import Run, RunMode, RunStatus
 from src.domain.ports.attack_tools_port import AttackToolsPort
+from src.domain.ports.chat_engine import ChatEngine
 from src.domain.ports.evidence_store import EvidenceStore
 from src.domain.ports.kill_switch_port import KillSwitchPort
 from src.domain.ports.log_query_port import LogQueryPort
@@ -26,6 +27,7 @@ PAIRS = [
     (AttackToolsPort, fakes.FakeAttackToolsPort),
     (KillSwitchPort, fakes.FakeKillSwitchPort),
     (RemediationPort, fakes.FakeRemediationPort),
+    (ChatEngine, fakes.FakeChatEngine),
 ]
 
 

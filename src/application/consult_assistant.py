@@ -1,48 +1,69 @@
+"""Use case: consult_assistant (G7).
+
+Answers an operator question about one run. The server builds the context from
+the run itself, so neither the question nor the history can widen what the model
+sees: only aggregates of the requested run are sent, never raw text written by
+the attacker, the model or the operator.
+"""
+
+from __future__ import annotations
+
 import json
 from collections import Counter
 
-from src.domain.entities.finding import Finding
-from src.domain.entities.recommendation import RiskLevel, Recommendation
-from src.domain.entities.run import Run
 from src.domain.entities.attack_technique import TechniqueID
+from src.domain.entities.finding import Finding
+from src.domain.entities.recommendation import Recommendation, RiskLevel
+from src.domain.entities.run import Run
 from src.domain.ports.chat_engine import ChatEngine
 from src.domain.ports.run_repository import RunRepository
 from src.shared.exceptions import RunNotFoundError
 
 
 class ConsultAssistant:
-    def __init__(self, repo: RunRepository, chat: ChatEngine) -> None:
-        self.repo = repo
-        self.chat = chat
+    """Use case: answers a question about a run with the run as the only evidence."""
 
-    def execute(self, run_id: str, question: str, history: tuple[tuple[str, str], ...] = ()) -> str:
-        run = self.repo.get_run(run_id)
+    def __init__(self, run_repository: RunRepository, chat_engine: ChatEngine) -> None:
+        self._repo = run_repository
+        self._chat = chat_engine
+
+    def execute(
+        self, run_id: str, question: str, history: tuple[tuple[str, str], ...] = ()
+    ) -> str:
+        run = self._repo.get_run(run_id)
         if run is None:
-            raise RunNotFoundError(f"Run with id {run_id} does not exist")
+            raise RunNotFoundError(run_id)
 
-        context = self.build_context(run, self.repo.list_findings(run_id), self.repo.list_recommendations(run_id))
-        
-        return self.chat.respond(context, question, history)
+        context = self.build_context(
+            run,
+            self._repo.list_findings(run_id),
+            self._repo.list_recommendations(run_id),
+        )
+        return self._chat.respond(context, question, history)
 
     @staticmethod
-    def build_context( run: Run, findings: list[Finding], recommendations: list[Recommendation]) -> str:
-        verdict = run.verdict # extract the verdict from the run object
-        valid_severities = {level.value for level in RiskLevel} # iterate over the NivelRiesgo enum to get valid severity levels
-        valid_techniques = {t.value for t in TechniqueID} # iterate over the TecnicaID enum to get valid technique identifiers
+    def build_context(
+        run: Run, findings: list[Finding], recommendations: list[Recommendation]
+    ) -> str:
+        """Aggregates the run into the JSON the model is allowed to see.
 
-        #create a context dictionary that aggregates information about the run, findings, and recommendations
+        Only counts and enum values cross this line. Free text (task tokens,
+        descriptions, IPs, user agents, the defender summary) stays out, and
+        values outside the closed enums collapse to None or "unknown" so a
+        poisoned record cannot smuggle instructions into the prompt.
+        """
+        verdict = run.verdict
+        valid_severities = {level.value for level in RiskLevel}
+        valid_techniques = {technique.value for technique in TechniqueID}
+
         context = {
             "status": run.status.value,
             "score_before": run.score_before,
             "score_after": run.score_after,
-            
-            # Aggregate verdict data
             "verdict": {
                 "result": verdict.result.value,
                 "severity": verdict.severity if verdict.severity in valid_severities else None,
-            } if verdict else None, #if verdict is None, we set it to None to avoid errors when accessing its attributes 
-            
-            # Aggregate findings and recommendations data for context 
+            } if verdict else None,
             "findings": {
                 "total": len(findings),
                 "confirmed": sum(f.confirmed is True for f in findings),
@@ -52,8 +73,6 @@ class ConsultAssistant:
                     for f in findings
                 ),
             },
-            
-            #map recommendations by type and status using Counter to summarize the data
             "recommendations": {
                 "by_type": Counter(r.type.value for r in recommendations),
                 "by_status": Counter(r.status.value for r in recommendations),

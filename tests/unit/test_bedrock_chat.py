@@ -4,7 +4,7 @@ from unittest.mock import Mock
 import pytest
 from botocore.exceptions import ClientError, EndpointConnectionError
 
-from src.adapters.outbound.bedrock_chat import SYSTEM_PROMPT, BedrockChatAdapter
+from src.adapters.outbound.bedrock_chat import SYSTEM_PROMPT, BedrockChat
 from src.shared.config import Config
 from src.shared.exceptions import InfrastructureError
 
@@ -19,7 +19,7 @@ def _reply(*texts, stop="end_turn"):
 def test_chat_sends_history_and_run_once_and_preserves_plain_text():
     client = Mock(spec=["converse"])
     client.converse.return_value = _reply("  Puntaje {antes}: ", "23.  ")
-    chat = BedrockChatAdapter(Config.from_env({"BEDROCK_MODEL_ID": "test-model"}), client)
+    chat = BedrockChat(Config.from_env({"BEDROCK_MODEL_ID": "test-model"}), client)
 
     answer = chat.respond('{"score_before": 23}', "¿Y después?", (("¿Terminó?", "Sí."),))
 
@@ -44,7 +44,7 @@ def test_chat_honors_configured_guardrail_and_lower_token_limit():
     client.converse.return_value = _reply("a" * 2000)
     config = Config.from_env({"GUARDRAIL_ID": "gr-test", "MAX_TOKENS_PER_INVOKE": "128"})
 
-    assert BedrockChatAdapter(config, client).respond("{}", "Estado") == "a" * 2000
+    assert BedrockChat(config, client).respond("{}", "Estado") == "a" * 2000
     request = client.converse.call_args.kwargs
     assert len(request["messages"]) == 1
     assert request["inferenceConfig"] == {"maxTokens": 128}
@@ -66,7 +66,7 @@ def test_chat_rejects_invalid_responses_without_exposing_content(response):
     client = Mock(spec=["converse"])
     client.converse.return_value = response
     with pytest.raises(InfrastructureError) as error:
-        BedrockChatAdapter(Config.from_env({}), client).respond("{}", "Estado")
+        BedrockChat(Config.from_env({}), client).respond("{}", "Estado")
     assert "private fragment" not in str(error.value)
 
 
@@ -78,5 +78,5 @@ def test_chat_translates_provider_errors(failure):
     client = Mock(spec=["converse"])
     client.converse.side_effect = failure
     with pytest.raises(InfrastructureError) as error:
-        BedrockChatAdapter(Config.from_env({}), client).respond("{}", "Estado")
+        BedrockChat(Config.from_env({}), client).respond("{}", "Estado")
     assert error.value.__cause__ is failure
