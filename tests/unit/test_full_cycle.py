@@ -112,12 +112,12 @@ class _FakeRemediation:
 
 class _FakeEvidenceStore:
     def __init__(self) -> None:
-        self.sellado = None
+        self.sealed = None
 
     def seal_evidence(self, run_id: str, content: bytes, filename: str):
         import hashlib
 
-        self.sellado = (run_id, filename, content)
+        self.sealed = (run_id, filename, content)
         return f"evidence/{run_id}/{filename}", hashlib.sha256(content).hexdigest()
 
     def get_evidence_bytes(self, s3_key: str) -> bytes:
@@ -175,10 +175,10 @@ def test_full_cycle_from_post_runs_to_score():
         }
     )
 
+    chat = FakeChatEngine(response="El puntaje subio y quedan 0 recomendaciones pendientes.")
     api = ApiHandler(
         repo, kill_switch, evidence_store, start_execution, validate_token,
-        reasoning, log_query, remediation,
-        chat_engine=FakeChatEngine(response="Respuesta de prueba"),
+        reasoning, log_query, remediation, chat_engine=chat,
     )
     task = TaskHandler(
         repo, kill_switch, config, reasoning, attack_tools, log_query, remediation, evidence_store
@@ -264,7 +264,7 @@ def test_full_cycle_from_post_runs_to_score():
     # 10. task seal -> seals the evidence
     resp = task.lambda_handler({"action": "seal", "run_id": run_id}, None)
     assert resp["statusCode"] == 200
-    assert evidence_store.sellado is not None
+    assert evidence_store.sealed is not None
 
     # 11. api_handler GET /status -> final state with techniques and decisions
     resp = api.lambda_handler(_event("GET", f"/runs/{run_id}/status"), None)
@@ -280,6 +280,25 @@ def test_full_cycle_from_post_runs_to_score():
     score_body2 = json.loads(resp["body"])
     assert score_body2["score_before"] is not None
     assert score_body2["score_after"] is not None
+
+    # 13. api_handler POST /chat -> the assistant answers from the sealed run
+    resp = api.lambda_handler(_event("POST", f"/runs/{run_id}/chat", {
+        "message": "Que cambio en este run?",
+        "history": [
+            {"role": "user", "content": "Termino?"},
+            {"role": "assistant", "content": "Si, completado."},
+        ],
+    }), None)
+    assert resp["statusCode"] == 200
+    assert json.loads(resp["body"])["answer"] == chat.response
+    chat_context, chat_question, chat_history = chat.calls[0]
+    assert chat_question == "Que cambio en este run?"
+    assert chat_history == (("Termino?", "Si, completado."),)
+    # The context is built from the run, never from what the client sent.
+    context = json.loads(chat_context)
+    assert context["status"] == "completed"
+    assert context["findings"]["total"] == len(repo.list_findings(run_id))
+    assert context["score_before"] is not None and context["score_after"] is not None
 
     # Check that the reasoning engine was used for recommend (1 call).
     assert reasoning.calls >= 1

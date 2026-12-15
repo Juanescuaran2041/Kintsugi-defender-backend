@@ -86,12 +86,12 @@ class _FakeRemediation:
 
 class _FakeEvidenceStore:
     def __init__(self) -> None:
-        self.sellado = None
+        self.sealed = None
 
     def seal_evidence(self, run_id: str, content: bytes, filename: str):
         import hashlib
 
-        self.sellado = (run_id, filename, content)
+        self.sealed = (run_id, filename, content)
         return f"evidence/{run_id}/{filename}", hashlib.sha256(content).hexdigest()
 
     def get_evidence_bytes(self, s3_key: str) -> bytes:
@@ -320,7 +320,7 @@ def test_seal_returns_integrity():
     assert resp["statusCode"] == 200
     body = json.loads(resp["body"])
     assert body["integrity"] == "ok"
-    assert evidence_store.sellado is not None
+    assert evidence_store.sealed is not None
 
 
 def test_recommend_with_failing_llm_returns_empty_list():

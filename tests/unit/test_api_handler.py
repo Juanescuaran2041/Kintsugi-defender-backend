@@ -60,12 +60,12 @@ class _FakeKillSwitch(KillSwitchPort):
 
 class _FakeEvidenceStore(EvidenceStore):
     def __init__(self) -> None:
-        self.sellado = None
+        self.sealed = None
 
     def seal_evidence(self, run_id: str, content: bytes, filename: str):
         import hashlib
 
-        self.sellado = (run_id, filename, content)
+        self.sealed = (run_id, filename, content)
         return f"evidence/{run_id}/{filename}", hashlib.sha256(content).hexdigest()
 
     def get_evidence_bytes(self, s3_key: str) -> bytes:
@@ -464,7 +464,7 @@ def test_post_verify_evidence_ok_200():
     body = json.loads(resp["body"])
     assert body["integrity"] == "ok"
     assert body["sha256_stored"] == body["sha256_calculated"]
-    assert evidence_store.sellado is not None
+    assert evidence_store.sealed is not None
 
 
 # --- POST /killswitch -----------------------------------------------------
