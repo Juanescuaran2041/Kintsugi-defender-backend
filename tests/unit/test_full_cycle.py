@@ -137,14 +137,14 @@ def _start_execution_calls():
     return start_execution, calls
 
 
-def _validate_token(valid_token="token-operador"):
+def _validate_token(valid_token="operator-token"):
     def validate(token):
         return token == valid_token
 
     return validate
 
 
-def _event(method, path, body=None, token="token-operador", path_params=None):
+def _event(method, path, body=None, token="operator-token", path_params=None):
     headers = {}
     if token is not None:
         headers["Authorization"] = f"Bearer {token}"
@@ -175,7 +175,7 @@ def test_full_cycle_from_post_runs_to_score():
         }
     )
 
-    chat = FakeChatEngine(response="El puntaje subio y quedan 0 recomendaciones pendientes.")
+    chat = FakeChatEngine(response="The score went up and no recommendation is pending.")
     api = ApiHandler(
         repo, kill_switch, evidence_store, start_execution, validate_token,
         reasoning, log_query, remediation, chat_engine=chat,
@@ -283,17 +283,17 @@ def test_full_cycle_from_post_runs_to_score():
 
     # 13. api_handler POST /chat -> the assistant answers from the sealed run
     resp = api.lambda_handler(_event("POST", f"/runs/{run_id}/chat", {
-        "message": "Que cambio en este run?",
+        "message": "What changed in this run?",
         "history": [
-            {"role": "user", "content": "Termino?"},
-            {"role": "assistant", "content": "Si, completado."},
+            {"role": "user", "content": "Did it finish?"},
+            {"role": "assistant", "content": "Yes, completed."},
         ],
     }), None)
     assert resp["statusCode"] == 200
     assert json.loads(resp["body"])["answer"] == chat.response
     chat_context, chat_question, chat_history = chat.calls[0]
-    assert chat_question == "Que cambio en este run?"
-    assert chat_history == (("Termino?", "Si, completado."),)
+    assert chat_question == "What changed in this run?"
+    assert chat_history == (("Did it finish?", "Yes, completed."),)
     # The context is built from the run, never from what the client sent.
     context = json.loads(chat_context)
     assert context["status"] == "completed"

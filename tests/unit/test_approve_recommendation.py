@@ -64,23 +64,23 @@ def test_approve_pending_recommendation():
     repo.save_recommendation(rec)
 
     use_case = ApproveRecommendation(repo)
-    result = use_case.approve("r1", "rec-1", "operador-1")
+    result = use_case.approve("r1", "rec-1", "operator-1")
 
     assert isinstance(result, ApproveRecommendationResult)
     assert result.rec_id == "rec-1"
     assert result.status == RecommendationStatus.APPROVED
-    assert result.operator_id == "operador-1"
+    assert result.operator_id == "operator-1"
     assert result.all_decided is True  # there is only one recommendation
 
-    # Verificar custodia
+    # Check the custody entry
     custody = repo.list_custody("r1")
     assert len(custody) == 1
     assert custody[0].action == CustodyAction.APPROVED
 
     # Check the stored recommendation
-    guardada = repo.get_recommendation("r1", "rec-1")
-    assert guardada.status == RecommendationStatus.APPROVED
-    assert guardada.operator_id == "operador-1"
+    stored = repo.get_recommendation("r1", "rec-1")
+    assert stored.status == RecommendationStatus.APPROVED
+    assert stored.operator_id == "operator-1"
 
 
 def test_reject_pending_recommendation():
@@ -90,13 +90,13 @@ def test_reject_pending_recommendation():
     repo.save_recommendation(rec)
 
     use_case = ApproveRecommendation(repo)
-    result = use_case.reject("r1", "rec-1", "operador-1", reason="Demasiado riesgoso")
+    result = use_case.reject("r1", "rec-1", "operator-1", reason="Too risky")
 
     assert result.status == RecommendationStatus.REJECTED
     assert result.all_decided is True
 
-    guardada = repo.get_recommendation("r1", "rec-1")
-    assert guardada.rejection_reason == "Demasiado riesgoso"
+    stored = repo.get_recommendation("r1", "rec-1")
+    assert stored.rejection_reason == "Too risky"
 
     custody = repo.list_custody("r1")
     assert custody[0].action == CustodyAction.REJECTED
@@ -107,7 +107,7 @@ def test_missing_run_raises():
     repo = _make_repo()
     use_case = ApproveRecommendation(repo)
     with pytest.raises(Exception):
-        use_case.approve("inexistente", "rec-1", "op")
+        use_case.approve("missing", "rec-1", "op")
 
 
 def test_missing_recommendation_raises():
@@ -115,7 +115,7 @@ def test_missing_recommendation_raises():
     repo = _make_repo(_make_run())
     use_case = ApproveRecommendation(repo)
     with pytest.raises(RecommendationNotFoundError):
-        use_case.approve("r1", "rec-inexistente", "op")
+        use_case.approve("r1", "rec-missing", "op")
 
 
 def test_already_decided_recommendation_cannot_change():

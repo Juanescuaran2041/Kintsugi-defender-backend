@@ -236,7 +236,7 @@ def test_run_not_found_404():
     handler, _, _, _, _, _ = _make_handler()
 
     resp = handler.lambda_handler(
-        {"action": "check_killswitch", "run_id": "inexistente"}, None
+        {"action": "check_killswitch", "run_id": "missing"}, None
     )
 
     assert resp["statusCode"] == 404

@@ -41,13 +41,13 @@ def test_invoke_returns_text_and_sends_parameters():
     """converse receives modelId, system, messages and inferenceConfig with max_tokens."""
     query = _make()
 
-    text = query.invoke("system", "usuario", 512)
+    text = query.invoke("system", "user message", 512)
 
     assert text == "model reply"
     kwargs = query._client.converse.call_args.kwargs
     assert kwargs["modelId"] == "us.anthropic.claude-haiku-4-5-20251001-v1:0"
     assert kwargs["system"] == [{"text": "system"}]
-    assert kwargs["messages"] == [{"role": "user", "content": [{"text": "usuario"}]}]
+    assert kwargs["messages"] == [{"role": "user", "content": [{"text": "user message"}]}]
     assert kwargs["inferenceConfig"] == {"maxTokens": 512}
 
 
@@ -56,7 +56,7 @@ def test_invoke_honours_configured_maximum():
     query = _make()
 
     with pytest.raises(TokenLimitExceededError, match="exceeds the limit"):
-        query.invoke("system", "usuario", 5000)
+        query.invoke("system", "user message", 5000)
 
 
 def test_invoke_max_tokens_zero_raises():
@@ -64,14 +64,14 @@ def test_invoke_max_tokens_zero_raises():
     query = _make()
 
     with pytest.raises(TokenLimitExceededError):
-        query.invoke("system", "usuario", 0)
+        query.invoke("system", "user message", 0)
 
 
 def test_guardrail_config_included_when_set():
     """With GUARDRAIL_ID set, guardrailConfig is sent."""
     query = _make(GUARDRAIL_ID="gr-abc123")
 
-    query.invoke("system", "usuario", 512)
+    query.invoke("system", "user message", 512)
 
     kwargs = query._client.converse.call_args.kwargs
     assert kwargs["guardrailConfig"] == {
@@ -85,7 +85,7 @@ def test_guardrail_config_absent_by_default():
     """Without GUARDRAIL_ID there is no guardrailConfig."""
     query = _make()
 
-    query.invoke("system", "usuario", 512)
+    query.invoke("system", "user message", 512)
 
     assert "guardrailConfig" not in query._client.converse.call_args.kwargs
 
@@ -93,20 +93,20 @@ def test_guardrail_config_absent_by_default():
 def test_hitting_the_limit_returns_partial_content():
     """stopReason max_tokens returns the gathered text without raising."""
     query = _make(response={
-        "output": {"message": {"content": [{"text": "respuesta cortada"}]}},
+        "output": {"message": {"content": [{"text": "truncated answer"}]}},
         "stopReason": "max_tokens",
     })
 
-    text = query.invoke("system", "usuario", 512)
+    text = query.invoke("system", "user message", 512)
 
-    assert text == "respuesta cortada"
+    assert text == "truncated answer"
 
 
 def test_no_content_returns_empty_string():
     """A reply with no content blocks returns an empty string."""
     query = _make(response={"output": {"message": {}}, "stopReason": "end_turn"})
 
-    assert query.invoke("system", "usuario", 512) == ""
+    assert query.invoke("system", "user message", 512) == ""
 
 
 def test_bedrock_error_raises_infrastructure():
@@ -118,7 +118,7 @@ def test_bedrock_error_raises_infrastructure():
     query = _make(error=error)
 
     with pytest.raises(InfrastructureError, match="AccessDeniedException"):
-        query.invoke("system", "usuario", 512)
+        query.invoke("system", "user message", 512)
 
 
 if __name__ == "__main__":

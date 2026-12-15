@@ -126,7 +126,7 @@ def test_missing_run_raises():
     repo = _make_repo()
     use_case = CalculateScore(repo)
     with pytest.raises(Exception):
-        use_case.execute("inexistente")
+        use_case.execute("missing")
 
 
 def test_detection_with_detection_seconds():

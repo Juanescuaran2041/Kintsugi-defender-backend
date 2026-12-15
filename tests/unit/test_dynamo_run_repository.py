@@ -276,7 +276,7 @@ def test_append_custody_entry_uses_condition_expression():
     repo = _make_repo(mock_client)
 
     repo.append_custody_entry(
-        "r1", "operador-1", CustodyAction.APPROVED, {"rec_id": "rec-1"}
+        "r1", "operator-1", CustodyAction.APPROVED, {"rec_id": "rec-1"}
     )
 
     call_args = mock_client.put_item.call_args
@@ -293,9 +293,9 @@ def test_list_custody():
     now = datetime.now(timezone.utc)
     item = {
         "PK": {"S": "RUN#r1"},
-        "SK": {"S": f"CUSTODY#{now.isoformat()}#operador-1"},
+        "SK": {"S": f"CUSTODY#{now.isoformat()}#operator-1"},
         "run_id": {"S": "r1"},
-        "actor": {"S": "operador-1"},
+        "actor": {"S": "operator-1"},
         "action": {"S": "APPROVED"},
         "timestamp": {"S": now.isoformat()},
         "detail": {"M": {"rec_id": {"S": "rec-1"}}},
@@ -304,7 +304,7 @@ def test_list_custody():
 
     entries = repo.list_custody("r1")
     assert len(entries) == 1
-    assert entries[0].actor == "operador-1"
+    assert entries[0].actor == "operator-1"
     assert entries[0].action == CustodyAction.APPROVED
 
 

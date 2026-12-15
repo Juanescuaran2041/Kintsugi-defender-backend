@@ -71,7 +71,7 @@ def test_save_and_list_decisions():
     d2 = AttackerDecision(
         step=2,
         phase="initial",
-        observation="listando usuarios",
+        observation="listing users",
         reasoning="enumerar cuentas IAM",
         proposed_technique="T1087.004",
         accepted=False,

@@ -62,7 +62,7 @@ def test_missing_run_raises():
     store = fakes.FakeEvidenceStore()
     use_case = VerifyEvidence(repo, store)
     with pytest.raises(Exception):
-        use_case.execute("inexistente")
+        use_case.execute("missing")
 
 
 def test_evidence_has_manifest_and_s3_key():

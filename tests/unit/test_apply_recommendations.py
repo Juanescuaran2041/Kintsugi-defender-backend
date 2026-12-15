@@ -92,7 +92,7 @@ def test_applies_only_approved_recommendations():
     assert len(remediation.applied) == 1
     assert remediation.applied[0] == (RemediationAction.DENY_DECOY_READ, "r1")
 
-    # Verificar estados
+    # Check the statuses
     guardada = repo.get_recommendation("r1", "rec-1")
     assert guardada.status == RecommendationStatus.APPLIED
 
@@ -102,7 +102,7 @@ def test_applies_only_approved_recommendations():
     rejected = repo.get_recommendation("r1", "rec-3")
     assert rejected.status == RecommendationStatus.REJECTED
 
-    # Verificar custodia APPLIED
+    # Check the APPLIED custody entry
     custody = repo.list_custody("r1")
     applied = [c for c in custody if c.action == CustodyAction.APPLIED]
     assert len(applied) == 1
@@ -130,7 +130,7 @@ def test_missing_run_raises():
     remediation = FakeRemediationPort()
     use_case = ApplyRecommendations(repo, remediation)
     with pytest.raises(Exception):
-        use_case.execute("inexistente")
+        use_case.execute("missing")
 
 
 def test_run_moves_to_reattacking():

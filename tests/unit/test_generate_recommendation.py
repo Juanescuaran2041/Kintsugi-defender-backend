@@ -117,7 +117,7 @@ def test_missing_run_raises():
     llm = _make_llm("{}")
     use_case = GenerateRecommendation(repo, llm)
     with pytest.raises(Exception):
-        use_case.execute("inexistente")
+        use_case.execute("missing")
 
 
 def test_llm_failure_falls_back_to_the_catalog():

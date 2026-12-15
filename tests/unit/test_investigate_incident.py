@@ -94,7 +94,7 @@ def test_missing_run_raises():
     llm = _make_llm()
     use_case = InvestigateIncident(repo, logs, llm)
     with pytest.raises(RunNotFoundError):
-        use_case.execute("inexistente")
+        use_case.execute("missing")
 
 
 def test_expired_timeout_propagates():

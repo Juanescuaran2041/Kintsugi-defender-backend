@@ -69,7 +69,7 @@ class ApproveRecommendation:
             recommendation.operator_id = operator_id
             recommendation.decision_timestamp = timestamp_iso
             custody_action = CustodyAction.APPROVED
-            detail = {"operador_id": operator_id, "rec_id": rec_id}
+            detail = {"operator_id": operator_id, "rec_id": rec_id}
         else:
             recommendation.status = RecommendationStatus.REJECTED
             recommendation.operator_id = operator_id
@@ -77,7 +77,7 @@ class ApproveRecommendation:
             recommendation.rejection_reason = rejection_reason
             custody_action = CustodyAction.REJECTED
             detail = {
-                "operador_id": operator_id,
+                "operator_id": operator_id,
                 "rec_id": rec_id,
                 "reason": rejection_reason,
             }

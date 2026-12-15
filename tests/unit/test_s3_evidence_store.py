@@ -85,7 +85,7 @@ def test_put_manifest_returns_key_and_writes_json():
     s3 = _client()
     store = _make(s3)
 
-    key = store.put_manifest("r1", {"sha256": "abc", "archivos": ["a.json"]})
+    key = store.put_manifest("r1", {"sha256": "abc", "files": ["a.json"]})
 
     assert key == "manifests/r1.json"
     args = s3.put_object.call_args.kwargs
@@ -93,7 +93,7 @@ def test_put_manifest_returns_key_and_writes_json():
     assert args["Key"] == key
     import json
 
-    assert json.loads(args["Body"]) == {"sha256": "abc", "archivos": ["a.json"]}
+    assert json.loads(args["Body"]) == {"sha256": "abc", "files": ["a.json"]}
 
 
 def client_error(code: str) -> ClientError:
